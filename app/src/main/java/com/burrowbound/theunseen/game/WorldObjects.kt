@@ -91,6 +91,35 @@ object LightSampler {
     }
 
     /**
+     * Samples illumination from a single light cone, enforcing range, half-angle, and line-of-sight.
+     */
+    fun sampleSingleLightIllumination(
+        px: Float,
+        py: Float,
+        light: LightSource,
+        occluders: List<Rect2D>,
+        timeSec: Float = 0f
+    ): Float {
+        val eff = light.currentIntensity(timeSec)
+        if (eff <= 0.05f) return 0f
+        val dx = px - light.x
+        val dy = py - light.y
+        val dist = hypot(dx, dy)
+        if (dist > light.range) return 0f
+
+        val ang = atan2(dy, dx)
+        val lAng = light.currentAngleRad(timeSec)
+        val diff = atan2(sin(ang - lAng), cos(ang - lAng))
+        if (abs(diff) > light.coneHalfAngleRad) return 0f
+
+        if (!Raycast2D.hasLineOfSight(light.x, light.y, px, py, occluders)) return 0f
+
+        val distFalloff = (1f - dist / light.range).pow(1.35f)
+        val angFalloff = (1f - abs(diff) / light.coneHalfAngleRad).pow(0.70f)
+        return min(1f, eff * distFalloff * angFalloff)
+    }
+
+    /**
      * Samples illumination specifically from lights that can detect/expose the player
      * (spotlights, ceiling floodlights, camera cones, soldier flashlights).
      */
@@ -104,23 +133,7 @@ object LightSampler {
         var total = 0f
         for (l in lights) {
             if (!l.canDetectPlayer) continue
-            val eff = l.currentIntensity(timeSec)
-            if (eff <= 0.05f) continue
-            val dx = px - l.x
-            val dy = py - l.y
-            val dist = hypot(dx, dy)
-            if (dist > l.range) continue
-
-            val ang = atan2(dy, dx)
-            val lAng = l.currentAngleRad(timeSec)
-            val diff = atan2(sin(ang - lAng), cos(ang - lAng))
-            if (abs(diff) > l.coneHalfAngleRad) continue
-
-            if (!Raycast2D.hasLineOfSight(l.x, l.y, px, py, occluders)) continue
-
-            val distFalloff = (1f - dist / l.range).pow(1.35f)
-            val angFalloff = (1f - abs(diff) / l.coneHalfAngleRad).pow(0.70f)
-            total += eff * distFalloff * angFalloff
+            total += sampleSingleLightIllumination(px, py, l, occluders, timeSec)
         }
         return min(1f, total)
     }

@@ -18,11 +18,14 @@ class VoltRobotAI(
     val patrolMinX: Float,
     val patrolMaxX: Float,
     var x: Float,
-    val y: Float,
+    var y: Float,
     initialFacing: Float,
     sheetMeta: SpriteSheetMeta
 ) {
     var facing: Float = initialFacing
+    var vy: Float = 0f
+    var onGround: Boolean = true
+    private val footHalfW: Float = 14f
     var state: SoldierState = SoldierState.PATROL
     var suspicion: Float = 0f
     var stateTimer: Float = 0f
@@ -40,7 +43,7 @@ class VoltRobotAI(
     val overheatDuration: Float = 1.15f
 
     private var aimTimer: Float = 0.42f
-    private var flashSweepAngle: Float = 0f
+    private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
     val animator = SpriteAnimator(sheetMeta)
 
     val headlamp = LightSource(
@@ -154,6 +157,7 @@ class VoltRobotAI(
 
         if (isDead) {
             headlamp.enabled = false
+            applyVerticalPhysics(dt, solids, audio, listenerX = null)
             animator.play("short_circuit")
             animator.update(dt)
             return
@@ -169,6 +173,7 @@ class VoltRobotAI(
                 x = nx
             }
         }
+        applyVerticalPhysics(dt, solids, audio, listenerX = null)
 
         val clip = when {
             zapAnimTimer > 0f -> "electrocute"
@@ -205,6 +210,7 @@ class VoltRobotAI(
 
         if (isDead) {
             headlamp.enabled = false
+            applyVerticalPhysics(dt, solids, audio, listenerX = player.x)
             animator.play("short_circuit")
             animator.update(dt)
             return
@@ -213,6 +219,7 @@ class VoltRobotAI(
         if (rebootTimer > 0f) {
             rebootTimer = max(0f, rebootTimer - dt)
             headlamp.enabled = false
+            applyVerticalPhysics(dt, solids, audio, listenerX = player.x)
             animator.play("idle_scan")
             animator.update(dt * 0.35f)
             return
@@ -220,37 +227,27 @@ class VoltRobotAI(
 
         headlamp.enabled = true
         headlamp.canDetectPlayer = true
-        val eyeX = x + facing * 14f
-        val eyeY = y - 92f
-        val dx = player.centerX() - eyeX
-        val dy = player.centerY() - eyeY
-        val dist = hypot(dx, dy)
-        val inFront = dx * facing > -26f
-        val tooClose = dist < 88f && abs(dy) < 92f
+        val dx = player.centerX() - headlamp.x
+        val dist = hypot(dx, player.centerY() - headlamp.y)
         var seesPlayer = false
 
         // Note: while player is in Device Link / possessing another device, alien stays motionless;
-        // Volt Robot only hunts visible unhidden alien bodies.
-        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && ((dist < 420f && inFront) || tooClose)) {
-            val hasLOS = Raycast2D.hasLineOfSight(eyeX, eyeY, player.centerX(), player.centerY(), solids)
-            if (hasLOS) {
-                val postureMult = when {
-                    player.isHidden -> 0.0f
-                    player.y <= y - 85f && player.isCrouching -> 0.25f
-                    player.y <= y - 85f -> 0.55f
-                    player.isCrouching -> 0.72f
-                    else -> 1.0f
-                }
-                val proximityVis = when {
-                    tooClose -> 1.0f
-                    dist < 185f -> 0.85f
-                    dist < 300f -> 0.52f
-                    else -> 0.28f
-                }
-                val effVis = max(player.visibility, proximityVis) * postureMult
-                val distFactor = (1f - dist / 420f).coerceIn(0f, 1f)
+        // Volt Robot only detects an unhidden alien physically illuminated inside its headlamp cone.
+        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && !player.isHidden) {
+            val bodyH = if (player.isCrouching) player.crouchH else player.standH
+            val litCenter = LightSampler.sampleSingleLightIllumination(
+                player.centerX(), player.centerY(), headlamp, solids
+            )
+            val litUpper = LightSampler.sampleSingleLightIllumination(
+                player.centerX(), player.y - bodyH * 0.82f, headlamp, solids
+            )
+            val headlampLit = max(litCenter, litUpper)
+            if (headlampLit > 0.08f) {
+                val postureMult = if (player.isCrouching) 0.72f else 1.0f
+                val effVis = headlampLit * postureMult
+                val distFactor = (1f - dist / headlamp.range).coerceIn(0f, 1f)
                 val detectRate = effVis * (0.78f + 2.4f * distFactor)
-                if (effVis > 0.12f && detectRate > 0.12f) {
+                if (detectRate > 0.08f) {
                     seesPlayer = true
                     facing = if (dx >= 0f) 1f else -1f
                     suspicion = min(1f, suspicion + detectRate * dt * 2.5f)
@@ -291,9 +288,15 @@ class VoltRobotAI(
                     state = SoldierState.IDLE
                     stateTimer = 1.4f
                 } else {
+                    val prevX = x
                     x = nx
-                    if (x >= patrolMaxX) { x = patrolMaxX; state = SoldierState.IDLE; stateTimer = 1.8f }
-                    else if (x <= patrolMinX) { x = patrolMinX; state = SoldierState.IDLE; stateTimer = 1.8f }
+                    if (facing > 0f && x >= patrolMaxX) {
+                        if (prevX < patrolMaxX) x = patrolMaxX
+                        state = SoldierState.IDLE; stateTimer = 1.8f
+                    } else if (facing < 0f && x <= patrolMinX) {
+                        if (prevX > patrolMinX) x = patrolMinX
+                        state = SoldierState.IDLE; stateTimer = 1.8f
+                    }
                 }
             }
             SoldierState.SUSPICIOUS -> {
@@ -321,15 +324,20 @@ class VoltRobotAI(
                 if (stateTimer <= 0f) state = SoldierState.PATROL
             }
             SoldierState.ALERT -> {
-                val delta = player.x - x
-                facing = if (delta >= 0f) 1f else -1f
-                moveSpeed = 178f
-                val nx = x + facing * moveSpeed * dt
-                val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
-                if (abs(delta) > 85f && solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
-                    x = nx
+                val targetX = if (seesPlayer) player.x else investigateX
+                val delta = targetX - x
+                val stopDist = if (seesPlayer) 85f else 22f
+                if (abs(delta) > stopDist) {
+                    facing = if (delta >= 0f) 1f else -1f
+                    moveSpeed = 178f
+                    val nx = x + facing * moveSpeed * dt
+                    val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
+                    if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                        x = nx
+                    }
                 }
                 if (seesPlayer && !player.isDead && !player.isCaptured && dist < 340f) {
+                    facing = if (dx >= 0f) 1f else -1f
                     aimTimer -= dt
                     if (aimTimer <= 0f) {
                         zapAnimTimer = 0.34f
@@ -344,6 +352,7 @@ class VoltRobotAI(
                 }
             }
         }
+        applyVerticalPhysics(dt, solids, audio, listenerX = player.x)
 
         val clip = when {
             zapAnimTimer > 0f -> "electrocute"
@@ -373,6 +382,36 @@ class VoltRobotAI(
         updateHeadlamp(dt)
     }
 
+    private fun applyVerticalPhysics(dt: Float, solids: List<Rect2D>, audio: AudioEngine, listenerX: Float?) {
+        val wasOnGround = onGround
+        val prevY = y
+        vy = min(680f, vy + 1280f * dt)
+        y += vy * dt
+        onGround = false
+        for (s in solids) {
+            val horizOverlap = (x + footHalfW) > s.left && (x - footHalfW) < s.right
+            if (!horizOverlap) continue
+            if (vy >= 0f && prevY <= s.top + 14f && y >= s.top) {
+                val impact = vy
+                y = s.top
+                vy = 0f
+                onGround = true
+                if (!wasOnGround && impact > 220f) {
+                    if (listenerX == null) {
+                        audio.playSfx("robot_step", 0.85f, 0f, 0.78f)
+                    } else {
+                        val d = abs(listenerX - x)
+                        if (d < 820f) {
+                            val gain = ((1f - d / 820f) * 0.80f).coerceIn(0.08f, 0.80f)
+                            val pan = ((x - listenerX) / 420f).coerceIn(-1f, 1f)
+                            audio.playSfx("robot_step", gain, pan, 0.78f)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun updateHeadlamp(dt: Float) {
         val baseAngle = if (facing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
         val sweep = when {
@@ -391,7 +430,9 @@ class VoltRobotAI(
         val uv = animator.currentUvRect()
         val drawW = 114f
         val drawH = 142f
-        renderer.drawContactShadow(x, y + 2f, 70f, 15f, alpha = 0.50f)
+        if (onGround) {
+            renderer.drawContactShadow(x, y + 2f, 70f, 15f, alpha = 0.50f)
+        }
 
         val jitterX = if (overheating) sin(timeSec * 65f) * 3.2f else 0f
         val tr = when {
