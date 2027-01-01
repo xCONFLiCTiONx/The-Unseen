@@ -473,7 +473,7 @@ class ProgressionOverlay(private val monoType: Typeface) {
     fun drawGameJoltScreen(c: Canvas, w: Float, h: Float, prog: ProgressionManager, gj: GameJoltClient) {
         c.drawColor(Color.argb(236, 6, 10, 14))
 
-        drawFitText(c, "GAME JOLT INTEGRATION", w * 0.5f, h * 0.125f, w * 0.88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        drawFitText(c, "GAME JOLT", w * 0.5f, h * 0.125f, w * 0.88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.050f; letterSpacing = 0.16f
         })
         drawFitText(c, gj.statusText, w * 0.5f, h * 0.185f, w * 0.84f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -501,12 +501,12 @@ class ProgressionOverlay(private val monoType: Typeface) {
         val vP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(228, 240, 246); textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = h * 0.0185f }
 
         val rows = listOf(
-            "GAME API CONFIG" to (if (gj.isAppConfigured) "GAME ID ${gj.gameId}" else "NOT SET (ENTER IN SETUP)"),
-            "PLAYER ACCOUNT" to (if (gj.username.isNotBlank()) gj.username else "NOT SIGNED IN"),
-            "SCORE TABLES" to "R:${gj.tableRescuedId.ifBlank { "-" }}   N:${gj.tableNeutralizedId.ifBlank { "-" }}   G:${gj.tableGhostId.ifBlank { "-" }}",
-            "CLOUD SAVE" to "the_unseen_progress_v1  ·  LAST: ${gj.lastSyncText}",
-            "READY TO PUSH" to "${prog.rescuedCount}/50 RESCUED · ${prog.totalNeutralized} NEUTRALIZED · ${prog.ghostRoomsCount} GHOST",
-            "OFFLINE SAFETY" to "PROGRESS SAVED LOCALLY · ${prog.pendingTrophySyncIds.size} TROPHIES QUEUED"
+            "ACCOUNT" to (if (gj.username.isNotBlank()) gj.username else "NOT SIGNED IN"),
+            "CLOUD SAVE" to (if (gj.lastSyncText != "NEVER") "LAST SYNCED: ${gj.lastSyncText}" else "NOT SYNCED YET"),
+            "SPECIMENS" to "${prog.rescuedCount} / ${SpecimenCatalog.TOTAL_SPECIMENS} RESCUED",
+            "NEUTRALIZED" to "${prog.totalNeutralized} TOTAL",
+            "GHOST ROOMS" to "${prog.ghostRoomsCount} / 8 UNDETECTED",
+            "OFFLINE SAFETY" to "SAVED LOCALLY · ${prog.pendingTrophySyncIds.size} TROPHIES QUEUED"
         )
         rows.forEachIndexed { idx, (k, v) ->
             val ry = boxTop + rowStep * (idx + 0.85f)
@@ -523,7 +523,7 @@ class ProgressionOverlay(private val monoType: Typeface) {
         gjSignOutRect = RectF(boxL + (bw + gap) * 2, btnY, boxR, btnY + btnH)
         gjBackRect = RectF(w * 0.5f - w * 0.12f, h * 0.845f, w * 0.5f + w * 0.12f, h * 0.845f + h * 0.072f)
 
-        drawGlassBtn(c, gjSignInRect, "SIGN IN / SETUP", active = true, accent = Color.rgb(92, 226, 240))
+        drawGlassBtn(c, gjSignInRect, if (gj.hasUserCredentials) "CHANGE ACCOUNT" else "SIGN IN", active = gj.isAppConfigured, accent = Color.rgb(92, 226, 240))
         drawGlassBtn(c, gjSyncRect, "SYNC NOW", active = gj.isReady && !gj.isBusy, accent = Color.rgb(74, 232, 168))
         drawGlassBtn(c, gjSignOutRect, "SIGN OUT", active = gj.hasUserCredentials, accent = Color.rgb(245, 114, 86))
         drawGlassBtn(c, gjBackRect, "BACK", active = true, accent = Color.rgb(160, 192, 206))

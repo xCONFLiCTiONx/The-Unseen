@@ -70,9 +70,9 @@ Every mode uses the same permanent gamepad diamond + shoulder positions:
 
 ## Signing In to Game Jolt (Optional)
 1. Open **Main Menu → Game Jolt**.
-2. Tap **Sign In / Setup** (or press `X` on gamepad).
+2. Tap **Sign In** (or press `X` on gamepad).
 3. Enter your **Game Jolt Username** and your **Game Token** (found on Game Jolt under *your profile icon → Game Token* — **not** your account password).
-4. Tap **Save & Sync** to enable your cloud saves, leaderboards, and trophies.
+4. Tap **Sign In & Sync** to enable your cloud saves, leaderboards, and trophies.
 
 ---
 

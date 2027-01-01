@@ -94,16 +94,11 @@ Upload the matching 256×256 PNG icons from `docs/gamejolt/`:
 
 ## 5. Wiring Your New Game Jolt IDs into the Android Build
 
-Once you create the game on Game Jolt, you have two easy options:
-
-### Option A — Bake into Your Release APK (Recommended for Distribution)
+Once you create the game on Game Jolt:
 1. Copy `gamejolt.local.properties.example` to `gamejolt.local.properties` (this file is already gitignored!).
 2. Fill in your numeric `game_id`, `private_key`, 3 `table_*_id` values, and 7 `trophy_*` IDs from the Game Jolt dashboard.
 3. Rebuild the APK using `.\.build.ps1`.
-4. Players then only need to open **GAME JOLT → Sign In / Setup** inside the game and enter their Game Jolt **Username** and **Game Token**!
-
-### Option B — Configure Live Inside the App
-Open **Main Menu → GAME JOLT → SIGN IN / SETUP**, paste all IDs plus your Username and Game Token, and tap **Save & Sync**.
+4. Players then only open **Main Menu → GAME JOLT → SIGN IN** and enter their own **Username** and **Game Token**. Developer IDs and the private key are never shown in-game.
 
 ---
 

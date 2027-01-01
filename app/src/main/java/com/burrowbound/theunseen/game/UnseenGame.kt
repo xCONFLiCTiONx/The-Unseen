@@ -3435,7 +3435,11 @@ class UnseenGLSurfaceView(
         c.drawText(label, r.centerX(), r.centerY() + tp.textSize * 0.35f, tp)
     }
 
-    private fun showGameJoltConfigDialog() {
+    private fun showGameJoltSignInDialog() {
+        if (!gameJolt.isAppConfigured) {
+            showToast("CLOUD SYNC IS NOT ENABLED IN THIS BUILD")
+            return
+        }
         post {
             val ctx = context
             val scroll = android.widget.ScrollView(ctx).apply {
@@ -3452,7 +3456,7 @@ class UnseenGLSurfaceView(
                     this.text = text
                     setTextColor(Color.rgb(142, 184, 198))
                     textSize = 12f
-                    setPadding(0, 12, 0, 2)
+                    setPadding(0, 8, 0, 4)
                 })
             }
             fun addInput(hint: String, initial: String, secret: Boolean = false): android.widget.EditText {
@@ -3471,40 +3475,18 @@ class UnseenGLSurfaceView(
                 }
             }
 
-            addHint("PLAYER ACCOUNT (gamejolt.com -> Game Token)")
+            addHint("Sign in with your Game Jolt username and Game Token (profile menu -> Game Token, not your password).")
             val userIn = addInput("Game Jolt Username", gameJolt.username)
             val tokenIn = addInput("Game Token", gameJolt.userToken, secret = true)
 
-            addHint("GAME API SETTINGS (Dashboard -> Game API -> API Settings)")
-            val gameIdIn = addInput("Game ID (numeric)", gameJolt.gameId)
-            val privKeyIn = addInput("Private Key", gameJolt.privateKey, secret = true)
-
-            addHint("SCORE TABLE IDs (Dashboard -> Game API -> Scores)")
-            val tblRescuedIn = addInput("Specimens Rescued Table ID", gameJolt.tableRescuedId)
-            val tblNeutIn = addInput("Enemies Neutralized Table ID", gameJolt.tableNeutralizedId)
-            val tblGhostIn = addInput("Ghost Performance Table ID", gameJolt.tableGhostId)
-
-            addHint("TROPHY IDs (Optional — Dashboard -> Game API -> Trophies)")
-            val trophyInputs = linkedMapOf<String, android.widget.EditText>()
-            for (tr in TrophyCatalog.all) {
-                trophyInputs[tr.id] = addInput("${tr.title} (${tr.tier.label}) ID", gameJolt.trophyApiId(tr.id))
-            }
-
             android.app.AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Game Jolt Setup & Sign In")
+                .setTitle("Game Jolt Sign In")
                 .setView(scroll)
-                .setPositiveButton("Save & Sync") { _, _ ->
-                    val tMap = trophyInputs.mapValues { it.value.text.toString().trim() }
+                .setPositiveButton("Sign In & Sync") { _, _ ->
                     queueEvent {
-                        gameJolt.saveConfig(
-                            gameIdIn.text.toString(),
-                            privKeyIn.text.toString(),
+                        gameJolt.saveCredentials(
                             userIn.text.toString(),
-                            tokenIn.text.toString(),
-                            tblRescuedIn.text.toString(),
-                            tblNeutIn.text.toString(),
-                            tblGhostIn.text.toString(),
-                            tMap
+                            tokenIn.text.toString()
                         )
                         gameJolt.authenticateAndSync { msg ->
                             queueEvent { showToast(msg.uppercase()) }
@@ -3979,7 +3961,7 @@ class UnseenGLSurfaceView(
             ScreenMode.GAMEJOLT -> {
                 when {
                     progOverlay.gjBackRect.contains(x, y) -> screenMode = prevGjMode
-                    progOverlay.gjSignInRect.contains(x, y) -> showGameJoltConfigDialog()
+                    progOverlay.gjSignInRect.contains(x, y) -> showGameJoltSignInDialog()
                     progOverlay.gjSyncRect.contains(x, y) && gameJolt.isReady && !gameJolt.isBusy -> {
                         gameJolt.authenticateAndSync { msg ->
                             queueEvent { showToast(msg.uppercase()) }
@@ -4224,7 +4206,7 @@ class UnseenGLSurfaceView(
                             when (screenMode) {
                                 ScreenMode.MAIN_MENU -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY }
                                 ScreenMode.STATS -> { prevGjMode = ScreenMode.STATS; screenMode = ScreenMode.GAMEJOLT }
-                                ScreenMode.GAMEJOLT -> showGameJoltConfigDialog()
+                                ScreenMode.GAMEJOLT -> showGameJoltSignInDialog()
                                 ScreenMode.CHAPTER_COMPLETE -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY }
                                 else -> {}
                             }

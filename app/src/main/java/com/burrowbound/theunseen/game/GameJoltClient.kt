@@ -23,9 +23,9 @@ import java.util.concurrent.Executors
  * - Cloud Data Storage (/data-store/set/, /data-store/fetch/) for personal progress restore
  *
  * SECURITY (Public Repo Rules):
- * Zero secrets are hardcoded in source. Build-time defaults are read only from gitignored
- * `gamejolt.local.properties` via BuildConfig; users can also configure Game ID, Private Key,
- * Table IDs, Trophy IDs, Username, and Game Token directly inside the in-game Game Jolt menu.
+ * Zero secrets are hardcoded in source. Game ID, Private Key, Score Table IDs, and Trophy IDs
+ * are read strictly at build time from the gitignored `gamejolt.local.properties` file via
+ * BuildConfig. Players only ever enter their own Game Jolt Username and Game Token in-game.
  */
 class GameJoltClient(
     private val context: Context,
@@ -40,15 +40,11 @@ class GameJoltClient(
         private const val PING_INTERVAL_SEC = 30f
     }
 
-    // Credentials & dashboard IDs (user-configurable; falls back cleanly to optional gitignored BuildConfig)
-    var gameId: String
-        get() = prefs.getString("game_id", "")?.ifBlank { BuildConfig.GJ_GAME_ID } ?: BuildConfig.GJ_GAME_ID
-        set(v) = prefs.edit().putString("game_id", v.trim()).apply()
+    // Developer dashboard config (build-time only from gitignored gamejolt.local.properties)
+    val gameId: String get() = BuildConfig.GJ_GAME_ID
+    private val privateKey: String get() = BuildConfig.GJ_PRIVATE_KEY
 
-    var privateKey: String
-        get() = prefs.getString("private_key", "")?.ifBlank { BuildConfig.GJ_PRIVATE_KEY } ?: BuildConfig.GJ_PRIVATE_KEY
-        set(v) = prefs.edit().putString("private_key", v.trim()).apply()
-
+    // Player credentials (entered in-game by each player)
     var username: String
         get() = prefs.getString("username", "") ?: ""
         set(v) = prefs.edit().putString("username", v.trim()).apply()
@@ -57,23 +53,13 @@ class GameJoltClient(
         get() = prefs.getString("user_token", "") ?: ""
         set(v) = prefs.edit().putString("user_token", v.trim()).apply()
 
-    // 3 Scoreboard table IDs
-    var tableRescuedId: String
-        get() = prefs.getString("table_rescued", "")?.ifBlank { BuildConfig.GJ_TABLE_RESCUED } ?: BuildConfig.GJ_TABLE_RESCUED
-        set(v) = prefs.edit().putString("table_rescued", v.trim()).apply()
+    // 3 Scoreboard table IDs (build-time only)
+    private val tableRescuedId: String get() = BuildConfig.GJ_TABLE_RESCUED
+    private val tableNeutralizedId: String get() = BuildConfig.GJ_TABLE_NEUTRALIZED
+    private val tableGhostId: String get() = BuildConfig.GJ_TABLE_GHOST
 
-    var tableNeutralizedId: String
-        get() = prefs.getString("table_neutralized", "")?.ifBlank { BuildConfig.GJ_TABLE_NEUTRALIZED } ?: BuildConfig.GJ_TABLE_NEUTRALIZED
-        set(v) = prefs.edit().putString("table_neutralized", v.trim()).apply()
-
-    var tableGhostId: String
-        get() = prefs.getString("table_ghost", "")?.ifBlank { BuildConfig.GJ_TABLE_GHOST } ?: BuildConfig.GJ_TABLE_GHOST
-        set(v) = prefs.edit().putString("table_ghost", v.trim()).apply()
-
-    // Trophy ID mapping (local id -> Game Jolt dashboard trophy_id)
-    fun trophyApiId(localId: String): String {
-        val stored = prefs.getString("trophy_$localId", "") ?: ""
-        if (stored.isNotBlank()) return stored
+    // Trophy ID mapping (local id -> Game Jolt dashboard trophy_id, build-time only)
+    private fun trophyApiId(localId: String): String {
         return when (localId) {
             "first_contact" -> BuildConfig.GJ_TROPHY_FIRST_CONTACT
             "liberator" -> BuildConfig.GJ_TROPHY_LIBERATOR
@@ -84,10 +70,6 @@ class GameJoltClient(
             "machine_whisperer" -> BuildConfig.GJ_TROPHY_MACHINE_WHISPERER
             else -> ""
         }
-    }
-
-    fun setTrophyApiId(localId: String, apiId: String) {
-        prefs.edit().putString("trophy_$localId", apiId.trim()).apply()
     }
 
     val isAppConfigured: Boolean get() = gameId.isNotBlank() && privateKey.isNotBlank()
@@ -116,7 +98,7 @@ class GameJoltClient(
 
     fun refreshStatusLabel() {
         statusText = when {
-            !isAppConfigured -> "NEEDS GAME ID & KEY"
+            !isAppConfigured -> "CLOUD SYNC UNAVAILABLE"
             !hasUserCredentials -> "SIGN IN REQUIRED"
             isAuthenticated -> "CONNECTED AS $username"
             !isOnline() -> "OFFLINE — QUEUED"
@@ -124,24 +106,9 @@ class GameJoltClient(
         }
     }
 
-    fun saveConfig(
-        newGameId: String,
-        newPrivateKey: String,
-        newUsername: String,
-        newUserToken: String,
-        newTableRescued: String,
-        newTableNeutralized: String,
-        newTableGhost: String,
-        trophyMap: Map<String, String>
-    ) {
-        gameId = newGameId
-        privateKey = newPrivateKey
+    fun saveCredentials(newUsername: String, newUserToken: String) {
         username = newUsername
         userToken = newUserToken
-        tableRescuedId = newTableRescued
-        tableNeutralizedId = newTableNeutralized
-        tableGhostId = newTableGhost
-        for ((k, v) in trophyMap) setTrophyApiId(k, v)
         isAuthenticated = false
         sessionOpen = false
         refreshStatusLabel()
@@ -212,7 +179,7 @@ class GameJoltClient(
     fun authenticateAndSync(silent: Boolean = false, onDone: ((String) -> Unit)? = null) {
         if (!isAppConfigured) {
             refreshStatusLabel()
-            if (!silent) onDone?.invoke("Set Game ID and Private Key first.")
+            if (!silent) onDone?.invoke("Cloud sync is not enabled in this build.")
             return
         }
         if (!hasUserCredentials) {
@@ -236,7 +203,7 @@ class GameJoltClient(
                 if (!isSuccess(authResp)) {
                     isAuthenticated = false
                     statusText = "AUTH FAILED"
-                    onDone?.invoke("Sign-in failed. Check username, Game Token, Game ID & Private Key.")
+                    onDone?.invoke("Sign-in failed. Check your username and Game Token.")
                     return@execute
                 }
                 isAuthenticated = true
