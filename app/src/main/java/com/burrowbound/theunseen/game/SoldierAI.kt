@@ -187,16 +187,18 @@ class SoldierAI(
                 player.centerX(), player.y - bodyH * 0.82f, flashlight, solids
             )
             val flashLit = max(litCenter, litUpper)
-            val hasLOS = if (flashLit > 0.08f) true else {
+            val closeSameFloor = inFront && abs(player.y - y) < 36f && abs(dx) < 110f &&
+                Raycast2D.hasLineOfSight(flashlight.x, flashlight.y, player.centerX(), player.centerY(), solids)
+            val hasLOS = if (flashLit > 0.08f || closeSameFloor) true else {
                 inFront && vertAngle < 0.50f && Raycast2D.hasLineOfSight(
                     flashlight.x, flashlight.y, player.centerX(), player.centerY(), solids
                 )
             }
-            val inLitOrOpenSpace = hasLOS && inFront && vertAngle < 0.50f && (
+            val inLitOrOpenSpace = closeSameFloor || (hasLOS && inFront && vertAngle < 0.50f && (
                 (player.visibility >= 0.28f && dist < 560f * sightPenaltyFactor.coerceIn(0.45f, 1.0f)) ||
                 (!player.isCrouching && dist < effRange * 1.05f && player.visibility >= 0.14f) ||
                 (dist < 175f * sightPenaltyFactor.coerceIn(0.5f, 1.0f) && player.visibility >= 0.16f)
-            )
+            ))
             val trackBlended = alreadyConfirmed && player.isCamouflaged && hasLOS &&
                 hypot(player.centerX() - lastSeenX, player.centerY() - lastSeenY) < 95f
 

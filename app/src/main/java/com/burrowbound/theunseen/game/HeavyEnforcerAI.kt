@@ -142,16 +142,18 @@ class HeavyEnforcerAI(
                 player.centerX(), player.y - bodyH * 0.82f, floodlight, solids
             )
             val floodLit = max(litCenter, litUpper)
-            val hasLOS = if (floodLit > 0.08f) true else {
+            val closeSameFloor = inFront && abs(player.y - y) < 36f && abs(dx) < 115f &&
+                Raycast2D.hasLineOfSight(floodlight.x, floodlight.y, player.centerX(), player.centerY(), solids)
+            val hasLOS = if (floodLit > 0.08f || closeSameFloor) true else {
                 inFront && vertAngle < 0.50f && Raycast2D.hasLineOfSight(
                     floodlight.x, floodlight.y, player.centerX(), player.centerY(), solids
                 )
             }
-            val inLitOrOpenSpace = hasLOS && inFront && vertAngle < 0.50f && (
+            val inLitOrOpenSpace = closeSameFloor || (hasLOS && inFront && vertAngle < 0.50f && (
                 (player.visibility >= 0.28f && dist < 560f) ||
                 (!player.isCrouching && dist < 460f && player.visibility >= 0.14f) ||
                 (dist < 185f && player.visibility >= 0.16f)
-            )
+            ))
             val trackBlended = alreadyConfirmed && player.isCamouflaged && hasLOS &&
                 hypot(player.centerX() - lastSeenX, player.centerY() - lastSeenY) < 95f
 

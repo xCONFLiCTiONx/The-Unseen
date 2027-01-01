@@ -182,9 +182,14 @@ class UnseenGLSurfaceView(
 
     private var joyX = 0f
     private var joyY = 0f
+    private var rJoyX = 0f
+    private var rJoyY = 0f
     private var hatX = 0f
     private var hatY = 0f
+    private var lTriggerHeld = false
     private var rTriggerHeld = false
+    private var lTriggerPrev = false
+    private var rTriggerPrev = false
     private var menuNavDirPrev = 0
     private var menuNavXPrev = 0
     private var selectedMenuIdx = 0
@@ -600,9 +605,25 @@ class UnseenGLSurfaceView(
         linkMix += (linkTargetMix - linkMix) * min(1f, dt * 6.5f)
 
         if (player.isCaptured || player.isDead) {
+            if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) {
+                for (dev in level.devices) {
+                    if (dev.unlocking) {
+                        dev.unlocking = false
+                        dev.unlockProgress = 0f
+                    }
+                }
+                unlockPulseAccum = 0f
+                obsFocusBiasX = 0f
+                obsFocusBiasTimer = 0f
+                linkAutoReleaseTimer = 0f
+            }
             controlMode = ControlMode.ALIEN
             possessedRobot?.startReboot()
             possessedRobot = null
+            val targetCamX = (player.x - viewW * 0.44f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+            val targetCamY = (player.y - viewH * 0.74f).coerceIn(55f, 195f)
+            camX += (targetCamX - camX) * min(1f, dt * 8.5f)
+            camY += (targetCamY - camY) * min(1f, dt * 7.5f)
             deathFade = min(1f, deathFade + dt * 1.15f)
             audio.updateDynamicMix(dt, 0f, 0f)
             if (deathFade >= 1f) restartAtCheckpoint()
@@ -759,7 +780,7 @@ class UnseenGLSurfaceView(
             input.jumpPressed = false
             input.interactPressed = false
         }
-        // --- CONTROL MODE: DEVICE LINK (Alien frozen in concentration!) ---
+        // --- CONTROL MODE: DEVICE LINK (Alien exposed in concentration — cannot blend!) ---
         else if (controlMode == ControlMode.DEVICE_LINK) {
             val freezeInput = PlayerInput(moveX = 0f, moveY = 0f, crouch = true, run = false, jumpPressed = false, interactPressed = false, camoHeld = false)
             player.update(
@@ -768,6 +789,9 @@ class UnseenGLSurfaceView(
                 emitSound = { emittedSounds += it },
                 onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
             )
+            // Taking over a device exposes the alien body completely: no blending, no cover immunity!
+            player.camoAmount = 0f
+            player.isHidden = false
             // Cycle reachable targets left/right using thumbpad or A/D!
             val cycDir = when {
                 input.moveX > 0.55f -> 1
@@ -793,7 +817,7 @@ class UnseenGLSurfaceView(
             input.jumpPressed = false
             input.interactPressed = false
         }
-        // --- CONTROL MODE: ROBOT POSSESS (Alien frozen in concentration; player drives Volt Robot!) ---
+        // --- CONTROL MODE: ROBOT POSSESS (Alien exposed in concentration — cannot blend!) ---
         else if (controlMode == ControlMode.ROBOT_POSSESS) {
             val freezeInput = PlayerInput(moveX = 0f, moveY = 0f, crouch = true, run = false, jumpPressed = false, interactPressed = false, camoHeld = false)
             player.update(
@@ -802,6 +826,9 @@ class UnseenGLSurfaceView(
                 emitSound = { emittedSounds += it },
                 onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
             )
+            // Controlling a robot exposes the alien body completely: no blending, no cover immunity!
+            player.camoAmount = 0f
+            player.isHidden = false
             val vr = possessedRobot
             if (vr == null || vr.isDead) {
                 ejectFromRobot(destroyed = vr?.isDead == true)
@@ -861,8 +888,10 @@ class UnseenGLSurfaceView(
         val detectLight = LightSampler.sampleDetectionIllumination(
             player.centerX(), player.centerY(), allLights, solidsWithCrates, timeSec
         )
-        // While warping or controlling a robot/device in concentration, skip ambient floodlight death!
-        val alienVulnerable = (controlMode == ControlMode.ALIEN)
+        // Only intangible outlet warping protects the alien body.
+        // During DEVICE_LINK and ROBOT_POSSESS, the alien body is physically right there (and cannot blend),
+        // so floodlights, lasers, cameras, drones, K9 dogs, guards, robots, and heavies can all spot and kill it!
+        val alienVulnerable = (controlMode != ControlMode.OUTLET_WARP)
         if (alienVulnerable && !player.isHidden && !player.isCamouflaged && detectLight > 0.36f) {
             val postureRate = if (player.isCrouching) 0.72f else 1.0f
             val rate = (0.26f + detectLight * 0.38f) * postureRate
@@ -1225,6 +1254,8 @@ class UnseenGLSurfaceView(
         atmosphere.update(dt, timeSec, camX, viewW, player.x, player.y, player.vx, level.soldiers, activeBlackouts)
 
         // Dynamic Camera: centers directly on controlled device OR possessed robot OR alien!
+        val peekX = rJoyX * 145f
+        val peekY = rJoyY * 65f
         if (controlMode == ControlMode.DEVICE_LINK) {
             val focus = currentLinkFocusPoint()
             val curDev = (currentLinkTarget() as? LinkTarget.Device)?.dev
@@ -1232,21 +1263,21 @@ class UnseenGLSurfaceView(
                 val offsetX = if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) {
                     155f + obsFocusBiasX * 0.50f
                 } else 0f
-                val targetCamX = (focus.first + offsetX - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
-                val targetCamY = (focus.second - viewH * (if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) 0.58f else 0.48f)).coerceIn(55f, 195f)
+                val targetCamX = (focus.first + offsetX + peekX - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                val targetCamY = (focus.second + peekY - viewH * (if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) 0.58f else 0.48f)).coerceIn(55f, 195f)
                 camX += (targetCamX - camX) * min(1f, dt * 6.8f)
                 camY += (targetCamY - camY) * min(1f, dt * 6.0f)
             }
         } else if (controlMode == ControlMode.ROBOT_POSSESS && possessedRobot != null) {
             val vr = possessedRobot!!
-            val targetCamX = (vr.x + vr.facing * 95f - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
-            val targetCamY = (vr.y - viewH * 0.72f).coerceIn(55f, 195f)
+            val targetCamX = (vr.x + vr.facing * 95f + peekX - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+            val targetCamY = (vr.y + peekY - viewH * 0.72f).coerceIn(55f, 195f)
             camX += (targetCamX - camX) * min(1f, dt * 5.8f)
             camY += (targetCamY - camY) * min(1f, dt * 5.0f)
         } else if (controlMode == ControlMode.ALIEN) {
             val lookAhead = if (anyDogChasing) 168f else 120f
-            val targetCamX = (player.x + player.facing * lookAhead - viewW * 0.44f).coerceIn(0f, max(0f, level.worldWidth - viewW))
-            val targetCamY = (player.y - viewH * 0.74f).coerceIn(55f, 195f)
+            val targetCamX = (player.x + player.facing * lookAhead + peekX - viewW * 0.44f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+            val targetCamY = (player.y + peekY - viewH * 0.74f).coerceIn(55f, 195f)
             camX += (targetCamX - camX) * min(1f, dt * (if (anyDogChasing) 5.8f else 4.5f))
             camY += (targetCamY - camY) * min(1f, dt * 4.0f)
         }
@@ -1324,6 +1355,9 @@ class UnseenGLSurfaceView(
         if (obsIdx >= 0) linkIdx = obsIdx
         player.cancelAutoMove()
         player.vx = 0f
+        if (player.camoAmount > 0f && player.camoEnergy < 0.999f) player.camoDepletedLock = true
+        player.camoAmount = 0f
+        player.isHidden = false
         controlMode = ControlMode.DEVICE_LINK
         linkCycleCooldown = 0.25f
         linkAutoReleaseTimer = 0f
@@ -1640,6 +1674,9 @@ class UnseenGLSurfaceView(
                     t.robot.rebootTimer = 0f
                     t.robot.rogueExposedTimer = 0f
                     progression.recordNeutralization("volt_hijack_${t.robot.id}", NeutralizationKind.HIJACKED)
+                    if (player.camoAmount > 0f && player.camoEnergy < 0.999f) player.camoDepletedLock = true
+                    player.camoAmount = 0f
+                    player.isHidden = false
                     controlMode = ControlMode.ROBOT_POSSESS
                     triggerRefractionWave(t.robot.x, t.robot.centerY(), strength = 0.78f, dur = 0.55f, r = 0.24f, g = 0.98f, b = 0.86f)
                     glitchSpike = max(glitchSpike, 0.65f)
@@ -2398,9 +2435,9 @@ class UnseenGLSurfaceView(
             mainPillRegRect = RectF(rowL, pillY, rowL + pillW, pillY + pillH)
             mainPillStatsRect = RectF(rowL + pillW + pillGap, pillY, rowL + pillW * 2 + pillGap, pillY + pillH)
             mainPillGjRect = RectF(rowL + (pillW + pillGap) * 2, pillY, rowL + pillW * 3 + pillGap * 2, pillY + pillH)
-            drawMainPill(c, mainPillRegRect, "REGISTRY ${progression.rescuedCount}/50", Color.rgb(74, 228, 216))
-            drawMainPill(c, mainPillStatsRect, "STATS & TROPHIES", Color.rgb(245, 178, 76))
-            drawMainPill(c, mainPillGjRect, if (gameJolt.isAuthenticated) "GJ: ${gameJolt.username.uppercase()}" else "GAME JOLT", if (gameJolt.isAuthenticated) Color.rgb(96, 238, 192) else Color.rgb(122, 204, 236))
+            drawMainPill(c, mainPillRegRect, "REGISTRY ${progression.rescuedCount}/50", Color.rgb(74, 228, 216), selected = selectedMenuIdx == 4)
+            drawMainPill(c, mainPillStatsRect, "STATS & TROPHIES", Color.rgb(245, 178, 76), selected = selectedMenuIdx == 5)
+            drawMainPill(c, mainPillGjRect, if (gameJolt.isAuthenticated) "GJ: ${gameJolt.username.uppercase()}" else "GAME JOLT", if (gameJolt.isAuthenticated) Color.rgb(96, 238, 192) else Color.rgb(122, 204, 236), selected = selectedMenuIdx == 6)
         } else if (screenMode == ScreenMode.PAUSED) {
             c.drawColor(Color.argb(175, 4, 8, 12))
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2762,7 +2799,7 @@ class UnseenGLSurfaceView(
             }
         } else if (controlMode == ControlMode.ROBOT_POSSESS) {
             val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - linkAct1Cx, it.y - linkAct1Cy) <= linkAct1R * 1.25f } ||
-                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || rTriggerHeld
+                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld
             val bannerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(230, 88, 248, 210)
                 textAlign = Paint.Align.CENTER; textSize = unit * 0.023f; letterSpacing = 0.20f; typeface = stencilType
@@ -2778,7 +2815,7 @@ class UnseenGLSurfaceView(
             val useHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - useCx, it.y - useCy) <= useR * 1.15f }
             val camoHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - camoCx, it.y - camoCy) <= camoR * 1.15f } || input.camoHeld
             val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - runCx, it.y - runCy) <= runR * 1.25f } ||
-                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || rTriggerHeld
+                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld
 
             drawCircleActionBtn(c, jumpCx, jumpCy, jumpR, "JUMP", pressed = jumpHeld, active = false, iconType = 0)
             drawCircleActionBtn(c, duckCx, duckCy, duckR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1)
@@ -3120,8 +3157,8 @@ class UnseenGLSurfaceView(
         if (KeyEvent.KEYCODE_D in keysDown || KeyEvent.KEYCODE_DPAD_RIGHT in keysDown) input.moveX += 1f
         if (KeyEvent.KEYCODE_W in keysDown || KeyEvent.KEYCODE_DPAD_UP in keysDown) input.moveY -= 1f
         if (KeyEvent.KEYCODE_S in keysDown || KeyEvent.KEYCODE_DPAD_DOWN in keysDown) { input.moveY += 1f; input.crouch = true }
-        if (KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || rTriggerHeld) input.run = true
-        if (KeyEvent.KEYCODE_Q in keysDown || KeyEvent.KEYCODE_C in keysDown || KeyEvent.KEYCODE_BUTTON_L1 in keysDown) input.camoHeld = true
+        if (KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld) input.run = true
+        if (controlMode == ControlMode.ALIEN && (KeyEvent.KEYCODE_Q in keysDown || KeyEvent.KEYCODE_C in keysDown || KeyEvent.KEYCODE_BUTTON_L1 in keysDown || KeyEvent.KEYCODE_BUTTON_L2 in keysDown || lTriggerHeld)) input.camoHeld = true
 
         // Hardware gamepad thumbstick/hat (radial deadzone already applied in handleGenericMotion)
         if (hypot(joyX, joyY) > 0.01f) {
@@ -3216,11 +3253,14 @@ class UnseenGLSurfaceView(
         }
     }
 
-    private fun drawMainPill(c: Canvas, r: RectF, label: String, accent: Int) {
+    private fun drawMainPill(c: Canvas, r: RectF, label: String, accent: Int, selected: Boolean = false) {
         val ar = Color.red(accent); val ag = Color.green(accent); val ab = Color.blue(accent)
-        c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(176, 10, 18, 24) })
         c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(205, ar, ag, ab); style = Paint.Style.STROKE; strokeWidth = 2.0f
+            color = if (selected) Color.argb(218, 24, 46, 56) else Color.argb(176, 10, 18, 24)
+        })
+        c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (selected) Color.argb(255, ar, ag, ab) else Color.argb(205, ar, ag, ab)
+            style = Paint.Style.STROKE; strokeWidth = if (selected) 3.4f else 2.0f
         })
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = stencilType; textSize = r.height() * 0.27f; letterSpacing = 0.08f
@@ -3405,7 +3445,7 @@ class UnseenGLSurfaceView(
     private fun menuItemCount(): Int = when (screenMode) {
         ScreenMode.SETTINGS -> 5
         ScreenMode.PAUSED -> 6
-        ScreenMode.MAIN_MENU -> 4
+        ScreenMode.MAIN_MENU -> 7
         else -> 1
     }
 
@@ -3772,6 +3812,9 @@ class UnseenGLSurfaceView(
                 1 -> startNewGame()
                 2 -> { prevMenuMode = ScreenMode.MAIN_MENU; selectedMenuIdx = 0; screenMode = ScreenMode.SETTINGS }
                 3 -> onExitApp()
+                4 -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY }
+                5 -> { prevStatsMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.STATS }
+                6 -> { prevGjMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.GAMEJOLT }
             }
             ScreenMode.PAUSED -> when (idx) {
                 0 -> screenMode = ScreenMode.PLAYING
@@ -3806,11 +3849,51 @@ class UnseenGLSurfaceView(
         selectedMenuIdx = next
     }
 
+    private fun triggerLeftTriggerAction() {
+        if (screenMode == ScreenMode.REGISTRY) {
+            if (regPage > 0) { regPage -= 1; regSelectedIdx = 0 }
+            return
+        }
+        if (screenMode != ScreenMode.PLAYING) return
+        when (controlMode) {
+            ControlMode.DEVICE_LINK -> triggerLinkLure()
+            ControlMode.ROBOT_POSSESS -> armPossessedRobotSelfDestruct()
+            else -> {}
+        }
+    }
+
+    private fun triggerRightTriggerAction() {
+        if (screenMode == ScreenMode.REGISTRY) {
+            if (regPage < 4) { regPage += 1; regSelectedIdx = 0 }
+            return
+        }
+        if (screenMode != ScreenMode.PLAYING) return
+        when (controlMode) {
+            ControlMode.ALIEN -> crouchToggled = false
+            ControlMode.DEVICE_LINK -> triggerLinkOverheat()
+            else -> {}
+        }
+    }
+
+    private fun armPossessedRobotSelfDestruct() {
+        possessedRobot?.let { vr ->
+            if (!vr.overheating && !vr.isDead) {
+                vr.overheating = true
+                vr.overheatTimer = 0f
+                audio.playSfx("overheat_warn", 0.92f)
+                showToast("SELF-DESTRUCT ARMED!")
+            }
+        }
+    }
+
     fun handleGenericMotion(event: MotionEvent): Boolean {
         val rawX = event.getAxisValue(MotionEvent.AXIS_X)
         val rawY = event.getAxisValue(MotionEvent.AXIS_Y)
+        val rawRX = event.getAxisValue(MotionEvent.AXIS_Z)
+        val rawRY = event.getAxisValue(MotionEvent.AXIS_RZ)
         val hX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        val lt = max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE))
         val rt = max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS))
         queueEvent {
             if (!::level.isInitialized || !::player.isInitialized) return@queueEvent
@@ -3823,19 +3906,52 @@ class UnseenGLSurfaceView(
                 joyX = (rawX / rawMag) * norm
                 joyY = (rawY / rawMag) * norm
             }
-            hatX = hX; hatY = hY; rTriggerHeld = rt > 0.35f
+            val rawRMag = hypot(rawRX, rawRY)
+            if (rawRMag <= 0.16f) {
+                rJoyX = 0f; rJoyY = 0f
+            } else {
+                val clamped = min(rawRMag, 1f)
+                val norm = (clamped - 0.16f) / (1f - 0.16f)
+                rJoyX = (rawRX / rawRMag) * norm
+                rJoyY = (rawRY / rawRMag) * norm
+            }
+            hatX = hX; hatY = hY
+            lTriggerHeld = lt > 0.35f
+            rTriggerHeld = rt > 0.35f
+            if (lTriggerHeld && !lTriggerPrev) triggerLeftTriggerAction()
+            if (rTriggerHeld && !rTriggerPrev) triggerRightTriggerAction()
+            lTriggerPrev = lTriggerHeld
+            rTriggerPrev = rTriggerHeld
+
             if (screenMode != ScreenMode.PLAYING) {
-                val count = menuItemCount()
-                val navY = if (abs(hatY) > 0.5f) hatY else joyY
-                val dir = when { navY > 0.55f -> 1; navY < -0.55f -> -1; else -> 0 }
-                if (dir != 0 && dir != menuNavDirPrev) moveMenuSelection(dir)
-                menuNavDirPrev = dir
-                if (screenMode == ScreenMode.SETTINGS) {
-                    val navX = if (abs(hatX) > 0.5f) hatX else joyX
-                    val xDir = when { navX > 0.55f -> 1; navX < -0.55f -> -1; else -> 0 }
-                    if (xDir != 0 && xDir != menuNavXPrev) stepSettingRow(selectedMenuIdx, xDir)
-                    menuNavXPrev = xDir
+                val navY = when {
+                    abs(hatY) > 0.5f -> hatY
+                    abs(joyY) > 0.5f -> joyY
+                    else -> rJoyY
                 }
+                val dir = when { navY > 0.55f -> 1; navY < -0.55f -> -1; else -> 0 }
+                if (dir != 0 && dir != menuNavDirPrev) {
+                    if (screenMode == ScreenMode.REGISTRY) regSelectedIdx = (regSelectedIdx + if (dir > 0) 2 else 8) % 10
+                    else moveMenuSelection(dir)
+                }
+                menuNavDirPrev = dir
+
+                val navX = when {
+                    abs(hatX) > 0.5f -> hatX
+                    abs(joyX) > 0.5f -> joyX
+                    else -> rJoyX
+                }
+                val xDir = when { navX > 0.55f -> 1; navX < -0.55f -> -1; else -> 0 }
+                if (xDir != 0 && xDir != menuNavXPrev) {
+                    if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, xDir)
+                    else if (screenMode == ScreenMode.REGISTRY) {
+                        val nextPage = (regPage + xDir).coerceIn(0, 4)
+                        if (nextPage != regPage) { regPage = nextPage; regSelectedIdx = 0 }
+                    } else if (screenMode == ScreenMode.MAIN_MENU && selectedMenuIdx in 4..6) {
+                        selectedMenuIdx = 4 + ((selectedMenuIdx - 4 + xDir + 3) % 3)
+                    }
+                }
+                menuNavXPrev = xDir
             }
         }
         return true
@@ -3850,8 +3966,10 @@ class UnseenGLSurfaceView(
             KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_ESCAPE,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
-            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_THUMBL,
-            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+            KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+            KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_MODE
         )
         if (code !in handledCodes) return false
         val action = event.action; val repeatCount = event.repeatCount
@@ -3861,7 +3979,6 @@ class UnseenGLSurfaceView(
                 if (repeatCount > 0) return@queueEvent
                 keysDown += code
                 if (screenMode != ScreenMode.PLAYING) {
-                    val count = menuItemCount()
                     when (code) {
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> {
                             if (screenMode == ScreenMode.REGISTRY) regSelectedIdx = (regSelectedIdx + 8) % 10
@@ -3874,13 +3991,63 @@ class UnseenGLSurfaceView(
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
                             if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, -1)
                             else if (screenMode == ScreenMode.REGISTRY && regPage > 0) { regPage -= 1; regSelectedIdx = 0 }
+                            else if (screenMode == ScreenMode.MAIN_MENU && selectedMenuIdx in 4..6) {
+                                selectedMenuIdx = 4 + ((selectedMenuIdx - 4 + 2) % 3)
+                            }
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
                             if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, 1)
                             else if (screenMode == ScreenMode.REGISTRY && regPage < 4) { regPage += 1; regSelectedIdx = 0 }
+                            else if (screenMode == ScreenMode.MAIN_MENU && selectedMenuIdx in 4..6) {
+                                selectedMenuIdx = 4 + ((selectedMenuIdx - 4 + 1) % 3)
+                            }
+                        }
+                        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2 -> {
+                            if (screenMode == ScreenMode.REGISTRY && regPage > 0) { regPage -= 1; regSelectedIdx = 0 }
+                        }
+                        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2 -> {
+                            if (screenMode == ScreenMode.REGISTRY && regPage < 4) { regPage += 1; regSelectedIdx = 0 }
+                        }
+                        KeyEvent.KEYCODE_BUTTON_X -> {
+                            when (screenMode) {
+                                ScreenMode.MAIN_MENU -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY }
+                                ScreenMode.STATS -> { prevGjMode = ScreenMode.STATS; screenMode = ScreenMode.GAMEJOLT }
+                                ScreenMode.GAMEJOLT -> showGameJoltConfigDialog()
+                                ScreenMode.CHAPTER_COMPLETE -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY }
+                                else -> {}
+                            }
+                        }
+                        KeyEvent.KEYCODE_BUTTON_Y -> {
+                            when (screenMode) {
+                                ScreenMode.MAIN_MENU -> { prevStatsMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.STATS }
+                                ScreenMode.GAMEJOLT -> if (gameJolt.isReady && !gameJolt.isBusy) {
+                                    gameJolt.authenticateAndSync { msg -> queueEvent { showToast(msg.uppercase()) } }
+                                }
+                                else -> {}
+                            }
+                        }
+                        KeyEvent.KEYCODE_BUTTON_THUMBR -> {
+                            when (screenMode) {
+                                ScreenMode.MAIN_MENU -> { prevGjMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.GAMEJOLT }
+                                ScreenMode.STATS -> { prevGjMode = ScreenMode.STATS; screenMode = ScreenMode.GAMEJOLT }
+                                ScreenMode.GAMEJOLT -> if (gameJolt.hasUserCredentials) {
+                                    gameJolt.signOut()
+                                    showToast("SIGNED OUT")
+                                }
+                                else -> {}
+                            }
+                        }
+                        KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                            when (screenMode) {
+                                ScreenMode.REGISTRY -> screenMode = prevRegMode
+                                ScreenMode.MAIN_MENU -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY }
+                                ScreenMode.PAUSED -> { prevRegMode = ScreenMode.PAUSED; screenMode = ScreenMode.REGISTRY }
+                                else -> {}
+                            }
                         }
                         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE -> activateMenuItem(selectedMenuIdx)
-                        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ESCAPE -> {
+                        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBL,
+                        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_ESCAPE -> {
                             when (screenMode) {
                                 ScreenMode.SETTINGS -> {
                                     selectedMenuIdx = if (prevMenuMode == ScreenMode.MAIN_MENU) defaultMainMenuIdx() else 0
@@ -3906,18 +4073,53 @@ class UnseenGLSurfaceView(
                     KeyEvent.KEYCODE_2 -> if (controlMode == ControlMode.DEVICE_LINK) triggerLinkLure()
                     KeyEvent.KEYCODE_3 -> {
                         if (controlMode == ControlMode.DEVICE_LINK) triggerLinkOverheat()
-                        else if (controlMode == ControlMode.ROBOT_POSSESS) possessedRobot?.let { vr ->
-                            if (!vr.overheating && !vr.isDead) { vr.overheating = true; vr.overheatTimer = 0f; audio.playSfx("overheat_warn", 0.92f) }
-                        }
+                        else if (controlMode == ControlMode.ROBOT_POSSESS) armPossessedRobotSelfDestruct()
                     }
                     KeyEvent.KEYCODE_4 -> if (controlMode == ControlMode.DEVICE_LINK) triggerLinkPrimaryAction(mutableListOf())
-                    KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_BUTTON_A -> input.jumpPressed = true
+                    KeyEvent.KEYCODE_SPACE -> input.jumpPressed = true
+                    KeyEvent.KEYCODE_BUTTON_A -> {
+                        when (controlMode) {
+                            ControlMode.DEVICE_LINK -> input.interactPressed = true
+                            ControlMode.ROBOT_POSSESS -> input.interactPressed = true
+                            else -> input.jumpPressed = true
+                        }
+                    }
                     KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBL -> {
                         if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) exitLinkMode()
                         else crouchToggled = !crouchToggled
                     }
-                    KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_BUTTON_R1 -> crouchToggled = false
-                    KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BUTTON_X -> input.interactPressed = true
+                    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2 -> {
+                        if (controlMode == ControlMode.DEVICE_LINK) triggerLinkLure()
+                        else if (controlMode == ControlMode.ROBOT_POSSESS && code == KeyEvent.KEYCODE_BUTTON_L2) armPossessedRobotSelfDestruct()
+                    }
+                    KeyEvent.KEYCODE_SHIFT_LEFT -> crouchToggled = false
+                    KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2 -> {
+                        if (controlMode == ControlMode.DEVICE_LINK) triggerLinkOverheat()
+                        else crouchToggled = false
+                    }
+                    KeyEvent.KEYCODE_E -> input.interactPressed = true
+                    KeyEvent.KEYCODE_BUTTON_X -> {
+                        when (controlMode) {
+                            ControlMode.DEVICE_LINK -> triggerLinkTogglePower()
+                            ControlMode.ROBOT_POSSESS -> input.interactPressed = true
+                            else -> input.interactPressed = true
+                        }
+                    }
+                    KeyEvent.KEYCODE_BUTTON_THUMBR -> {
+                        when (controlMode) {
+                            ControlMode.DEVICE_LINK -> triggerLinkOverheat()
+                            ControlMode.ROBOT_POSSESS -> armPossessedRobotSelfDestruct()
+                            else -> input.interactPressed = true
+                        }
+                    }
+                    KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                        prevRegMode = ScreenMode.PLAYING
+                        screenMode = ScreenMode.REGISTRY
+                    }
+                    KeyEvent.KEYCODE_BUTTON_MODE -> {
+                        selectedMenuIdx = 0
+                        screenMode = ScreenMode.PAUSED
+                    }
                     KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ESCAPE -> {
                         if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) exitLinkMode()
                         else { selectedMenuIdx = 0; screenMode = ScreenMode.PAUSED }

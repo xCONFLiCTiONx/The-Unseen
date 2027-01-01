@@ -268,16 +268,18 @@ class VoltRobotAI(
                 player.centerX(), player.y - bodyH * 0.82f, headlamp, solids
             )
             val headlampLit = max(litCenter, litUpper)
-            val hasLOS = if (headlampLit > 0.08f) true else {
+            val closeSameFloor = inFront && abs(player.y - y) < 36f && abs(dx) < 105f &&
+                Raycast2D.hasLineOfSight(headlamp.x, headlamp.y, player.centerX(), player.centerY(), solids)
+            val hasLOS = if (headlampLit > 0.08f || closeSameFloor) true else {
                 inFront && vertAngle < 0.50f && Raycast2D.hasLineOfSight(
                     headlamp.x, headlamp.y, player.centerX(), player.centerY(), solids
                 )
             }
-            val inLitOrOpenSpace = hasLOS && inFront && vertAngle < 0.50f && (
+            val inLitOrOpenSpace = closeSameFloor || (hasLOS && inFront && vertAngle < 0.50f && (
                 (player.visibility >= 0.28f && dist < 540f) ||
                 (!player.isCrouching && dist < 440f && player.visibility >= 0.14f) ||
                 (dist < 175f && player.visibility >= 0.16f)
-            )
+            ))
             // Once already locked onto player and they blend right in front of us, keep track briefly!
             val trackBlended = alreadyConfirmed && player.isCamouflaged && hasLOS &&
                 hypot(player.centerX() - lastSeenX, player.centerY() - lastSeenY) < 95f
