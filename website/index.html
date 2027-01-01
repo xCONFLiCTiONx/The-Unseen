@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>The Unseen — Area 1051 | Silent 2.5D Stealth-Escape Adventure</title>
+  <meta name="description" content="Wake inside shattered glass. Blend into shadows, hijack VOLT-MK3 robots, warp through wall circuits, and rescue 50 captive specimens in The Unseen — Area 1051 for Android.">
+  <meta name="theme-color" content="#181818">
+  <link rel="canonical" href="https://unseen.xconflictionx.cc/">
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css?v=20270101a">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://unseen.xconflictionx.cc/">
+  <meta property="og:title" content="The Unseen — Area 1051">
+  <meta property="og:description" content="A silent, atmospheric 2.5D stealth-escape adventure for Android. Blend into shadows, possess machines, and rescue 50 captive specimens.">
+  <meta property="og:image" content="https://unseen.xconflictionx.cc/assets/thumbnail_1280x720.png">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <header class="site-header">
+    <nav class="nav-wrap" aria-label="Main navigation">
+      <a href="/" class="brand">
+        <img src="/assets/icon.svg" alt="The Unseen emblem" width="34" height="34">
+        <span>The Unseen</span>
+      </a>
+      <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks" aria-label="Toggle navigation">&#9776;</button>
+      <ul class="nav-links" id="navLinks">
+        <li><a href="/" class="active" aria-current="page">Overview</a></li>
+        <li><a href="/screenshots/">Screenshots</a></li>
+        <li><a href="/guide/">Player's Guide</a></li>
+        <li><a href="/specimens/">Specimens</a></li>
+        <li><a href="/docs/">Docs</a></li>
+        <li><a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer">Contact</a></li>
+        <li><a href="https://github.com/xCONFLiCTiONx/The-Unseen" target="_blank" rel="noopener noreferrer" class="nav-cta">GitHub</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-card">
+          <div class="hero-grid">
+            <div>
+              <div class="eyebrow eyebrow-bio eyebrow-pill">Public Beta v1.1.0 &bull; Android 8.0+</div>
+              <h1>Wake in Glass. Vanish in Shadow. Hijack the Machines.</h1>
+              <p class="lead" style="margin-top: 16px;">
+                Inspired by <em>LIMBO</em> and <em>INSIDE</em>, <strong>The Unseen &mdash; Area 1051</strong> is a silent, atmospheric 2.5D stealth-escape adventure with zero dialogue. Blend into dynamic darkness, warp through electrical outlets, possess patrolling VOLT-MK3 robots, and rescue captive specimens across a rain-swept underground facility.
+              </p>
+              <div class="hero-actions">
+                <a href="https://github.com/xCONFLiCTiONx/The-Unseen/releases" target="_blank" rel="noopener noreferrer" class="btn btn-primary">&#11015; Download Android Beta</a>
+                <a href="#soundtrack" class="btn btn-secondary">&#9835; Demo Soundtrack</a>
+                <a href="/guide/" class="btn btn-secondary">Player's Guide</a>
+                <a href="/specimens/" class="btn btn-secondary">50-Specimen Registry</a>
+              </div>
+            </div>
+            <div class="hero-visual">
+              <img src="/assets/thumbnail_1280x720.png" alt="The Unseen Area 1051 glowing cyan containment pod key art" width="1280" height="720" fetchpriority="high">
+            </div>
+          </div>
+
+          <div class="stats-strip" aria-label="Game highlights">
+            <div class="stat-box">
+              <div class="stat-value">8 Rooms</div>
+              <div class="stat-label">Seamless Chapter 1: Area 1051</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-value">50 Specimens</div>
+              <div class="stat-label">SP-001&ndash;SP-008 Playable in Beta</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-value">OpenGL ES 3.0</div>
+              <div class="stat-label">Deferred Lighting, Bloom &amp; ACES</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-value">11 Tracks</div>
+              <div class="stat-label">Original Dark-Industrial Score</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Original Soundtrack Demo Player -->
+    <section class="section" id="soundtrack">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="eyebrow">Original Score &bull; xCONFLiCTiONx</div>
+            <h2>Area 1051 Soundtrack Demo</h2>
+          </div>
+          <span class="ost-badge">6 of 11 Tracks &bull; 160 kbps Stereo Preview</span>
+        </div>
+
+        <div class="ost-deck" id="ostDeck">
+          <div class="ost-stage">
+            <div class="ost-viz-wrap">
+              <canvas id="ostVisualizer" class="ost-visualizer" width="840" height="180" aria-hidden="true"></canvas>
+              <div class="ost-now-overlay">
+                <div class="ost-now-label">NOW PLAYING</div>
+                <h3 id="ostNowTitle" class="ost-now-title">Blackwater Relay</h3>
+                <p id="ostNowMeta" class="ost-now-meta">Containment Corridor Pulse &bull; xCONFLiCTiONx &bull; Press Play to Begin</p>
+              </div>
+            </div>
+
+            <div class="ost-progress-row">
+              <span id="ostCurrentTime" class="ost-time">0:00</span>
+              <input id="ostSeek" class="ost-seek" type="range" min="0" max="1000" value="0" aria-label="Seek track position">
+              <span id="ostDuration" class="ost-time">3:09</span>
+            </div>
+
+            <div class="ost-controls">
+              <div class="ost-transport">
+                <button id="ostPrev" class="ost-btn" type="button" aria-label="Previous track" title="Previous track">&#9198;</button>
+                <button id="ostPlayPause" class="ost-btn ost-btn-play" type="button" aria-label="Play soundtrack" title="Play / Pause">
+                  <span id="ostPlayIcon">&#9654;</span>
+                  <span id="ostPlayText">Play Soundtrack</span>
+                </button>
+                <button id="ostNext" class="ost-btn" type="button" aria-label="Next track" title="Next track">&#9197;</button>
+              </div>
+              <div class="ost-volume-wrap">
+                <span class="ost-vol-icon" aria-hidden="true">&#128266;</span>
+                <input id="ostVolume" class="ost-volume" type="range" min="0" max="100" value="72" aria-label="Soundtrack volume">
+              </div>
+            </div>
+          </div>
+
+          <div class="ost-playlist" id="ostPlaylist" role="list" aria-label="The Unseen Soundtrack Playlist"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Pillars -->
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="eyebrow">Core Mechanics</div>
+            <h2>Stealth, Possession &amp; Consequence</h2>
+          </div>
+        </div>
+        <div class="grid-2">
+          <article class="glass-card">
+            <div class="feature-icon feature-icon-bio">&#9673;</div>
+            <h3>Adaptive Camouflage &amp; Dynamic Shadow Stealth</h3>
+            <p>
+              Light kills your cover. Hold <strong>Blend</strong> to bend incoming light around your body with a recharging optical cloak that locks until 100% restored. Duck behind consoles, machinery, boulders, and barriers while yellow warning cones give you a tense 1.65-second window to vanish.
+            </p>
+          </article>
+          <article class="glass-card">
+            <div class="feature-icon">&#8692;</div>
+            <h3>Neural Link &amp; VOLT-MK3 Possession</h3>
+            <p>
+              Remotely link to consoles, alarm speakers, relays, cameras, drones, breakers, and door locks. Trigger blackouts, distract patrols with remote lures, overload equipment, or <strong>hijack patrolling VOLT-MK3 robots</strong> &mdash; while keeping your exposed body hidden from sweeping guards.
+            </p>
+          </article>
+          <article class="glass-card">
+            <div class="feature-icon feature-icon-bio">&#9889;</div>
+            <h3>Electrical Outlet Plasma Warping</h3>
+            <p>
+              Slip across sealed containment corridors inside high-voltage wall circuits. Approach any glowing wall outlet and warp as plasma to its paired circuit, or pick a linked destination directly from Neural Link mode.
+            </p>
+          </article>
+          <article class="glass-card">
+            <div class="feature-icon">&#10023;</div>
+            <h3>Custom OpenGL ES 3.0 Deferred 2.5D Engine</h3>
+            <p>
+              Built from scratch in Kotlin with normal-mapped sprites, shadow-casting volumetric light cones, multi-tap emissive bloom, ACES filmic tone mapping, FXAA, wet floor puddle reflections, storm foliage, fireflies, and a 3-layer bokeh dust-mote overlay.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Featured Screenshots Preview -->
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="eyebrow">Live Android Build</div>
+            <h2>Inside Area 1051</h2>
+          </div>
+          <a href="/screenshots/" class="btn btn-secondary">View All Screenshots &rarr;</a>
+        </div>
+        <div class="grid-3">
+          <article class="shot-card">
+            <button type="button" class="shot-trigger"
+              data-lightbox-src="/assets/screen_main_menu.png"
+              data-lightbox-title="Main Menu — Containment Bay 01"
+              data-lightbox-caption="Live real-time rendered Containment Bay 01 behind the minimal Area 1051 menu, with direct access to the Specimen Registry, Stats &amp; Trophies, and optional Game Jolt sync.">
+              <img src="/assets/screen_main_menu.png" alt="The Unseen main menu over live Containment Bay 01" width="1920" height="1080" loading="lazy">
+            </button>
+            <div class="shot-meta">
+              <span class="tag tag-bio">Main Menu</span>
+              <h3>Containment Bay 01</h3>
+              <p>Live rendered facility scene with Registry, Stats &amp; Trophies, and optional Game Jolt.</p>
+            </div>
+          </article>
+
+          <article class="shot-card">
+            <button type="button" class="shot-trigger"
+              data-lightbox-src="/assets/screen_chamber_sp001.png"
+              data-lightbox-title="Specimen Chamber SP-001 — Released"
+              data-lightbox-caption="Containment Bay 01 right after shattering the seal on SP-001 (LUMEN-ECHO), showcasing volumetric light shafts, dust motes, and the unified diamond touch HUD.">
+              <img src="/assets/screen_chamber_sp001.png" alt="Specimen chamber SP-001 in Containment Bay 01 with touch controls" width="1920" height="1080" loading="lazy">
+            </button>
+            <div class="shot-meta">
+              <span class="tag">Gameplay &bull; Touch HUD</span>
+              <h3>Specimen Chamber SP-001</h3>
+              <p>Normal-mapped steel bulkheads, volumetric beams, and the unified gamepad diamond HUD.</p>
+            </div>
+          </article>
+
+          <article class="shot-card">
+            <button type="button" class="shot-trigger"
+              data-lightbox-src="/assets/screen_registry_updated.png"
+              data-lightbox-title="Specimen Registry Updated — First Contact"
+              data-lightbox-caption="Releasing SP-001 unlocks the Bronze First Contact trophy and updates the permanent 50-specimen field catalog in real time.">
+              <img src="/assets/screen_registry_updated.png" alt="Specimen released notification and First Contact trophy unlock" width="1920" height="1080" loading="lazy">
+            </button>
+            <div class="shot-meta">
+              <span class="tag tag-amber">Trophy Unlock</span>
+              <h3>First Contact &amp; Registry</h3>
+              <p>Permanent rescue tracking with milestone trophies and optional Game Jolt cloud sync.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Playstyles & Hub Cards -->
+    <section class="section">
+      <div class="container">
+        <div class="grid-3">
+          <div class="glass-card">
+            <div class="eyebrow">Playstyles &amp; Scoring</div>
+            <h3>Three Ways to Escape</h3>
+            <p>
+              Track unique <strong>Specimens Rescued</strong> (<code>X / 50</code>), <strong>Enemies Neutralized</strong> (defeated, disabled, or hijacked), and <strong>Ghost Performance</strong> (rooms cleared undetected) with 7 milestone and secret trophies.
+            </p>
+            <div class="hero-actions">
+              <a href="/specimens/" class="btn btn-primary">Explore Registry &rarr;</a>
+            </div>
+          </div>
+          <div class="glass-card">
+            <div class="eyebrow">Controls &amp; Tactics</div>
+            <h3>Official Player's Guide</h3>
+            <p>
+              Room-by-room guide to Chapter 1, the unified gamepad diamond across Normal, Neural Link, and Robot Possess modes, stealth rules, returning allies, and optional Game Jolt sign-in.
+            </p>
+            <div class="hero-actions">
+              <a href="/guide/" class="btn btn-primary">Open Guide &rarr;</a>
+            </div>
+          </div>
+          <div class="glass-card">
+            <div class="eyebrow">Engine &amp; Source</div>
+            <h3>Technical Documentation</h3>
+            <p>
+              Deep dive into the custom OpenGL ES 3.0 deferred renderer, enemy AI behaviors, procedural stereo cavern audio engine, credits, GPL-3.0 license, and Android Gradle build script.
+            </p>
+            <div class="hero-actions">
+              <a href="/docs/" class="btn btn-primary">Open Docs &rarr;</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Beta Feedback CTA -->
+    <section class="section" style="padding-top: 8px;">
+      <div class="container">
+        <div class="hero-card" style="padding: 32px 36px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;">
+            <div style="max-width: 64ch;">
+              <div class="eyebrow eyebrow-bio eyebrow-pill">Public Beta &bull; Active Development</div>
+              <h2 style="margin-top: 6px;">Found a Glitch or Have Feedback on Area 1051?</h2>
+              <p class="lead" style="margin-top: 10px; font-size: 1rem;">
+                Chapter 1 is live in public beta on Android (API 26+). Open an issue on GitHub with your device model, room name, control method, and a screenshot or clip &mdash; or reach out directly.
+              </p>
+            </div>
+            <div class="hero-actions" style="margin-top: 0;">
+              <a href="https://github.com/xCONFLiCTiONx/The-Unseen/issues" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Report Issue &#8599;</a>
+              <a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Contact Developer &#8599;</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>&copy; The Unseen &bull; xCONFLiCTiONx &bull; GPL-3.0 License</div>
+      <div class="footer-links">
+        <a href="/">Overview</a>
+        <a href="/screenshots/">Screenshots</a>
+        <a href="/guide/">Player's Guide</a>
+        <a href="/specimens/">Specimens</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/xCONFLiCTiONx/The-Unseen" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Accessible Lightbox Modal (Modern Web Guidance) -->
+  <dialog id="lightboxDialog" class="lightbox" closedby="any" aria-labelledby="lightboxTitle">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span id="lightboxTitle" class="lightbox-title">The Unseen</span>
+        <form method="dialog">
+          <button type="submit" class="lightbox-close">Close (Esc)</button>
+        </form>
+      </div>
+      <img id="lightboxImg" class="lightbox-img" src="" alt="">
+      <div id="lightboxCaption" class="lightbox-caption"></div>
+    </div>
+  </dialog>
+
+  <script src="/js/main.js?v=20270101a" defer></script>
+</body>
+</html>

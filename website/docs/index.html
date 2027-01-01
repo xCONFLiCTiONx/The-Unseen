@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Documentation &amp; Engine Architecture — The Unseen</title>
+  <meta name="description" content="Technical architecture of The Unseen — Area 1051: custom OpenGL ES 3.0 deferred 2.5D engine, enemy AI modules, procedural audio engine, credits, GPL-3.0 license, and Android builds.">
+  <meta name="theme-color" content="#181818">
+  <link rel="canonical" href="https://unseen.xconflictionx.cc/docs/">
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css?v=20270101a">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <header class="site-header">
+    <nav class="nav-wrap" aria-label="Main navigation">
+      <a href="/" class="brand">
+        <img src="/assets/icon.svg" alt="The Unseen emblem" width="34" height="34">
+        <span>The Unseen</span>
+      </a>
+      <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks" aria-label="Toggle navigation">&#9776;</button>
+      <ul class="nav-links" id="navLinks">
+        <li><a href="/">Overview</a></li>
+        <li><a href="/screenshots/">Screenshots</a></li>
+        <li><a href="/guide/">Player's Guide</a></li>
+        <li><a href="/specimens/">Specimens</a></li>
+        <li><a href="/docs/" class="active" aria-current="page">Docs</a></li>
+        <li><a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer">Contact</a></li>
+        <li><a href="https://github.com/xCONFLiCTiONx/The-Unseen" target="_blank" rel="noopener noreferrer" class="nav-cta">GitHub</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main-content">
+    <section class="page-banner">
+      <div class="container">
+        <div class="eyebrow eyebrow-pill">Engineering Reference</div>
+        <h1>Documentation &amp; Architecture</h1>
+        <p class="lead" style="margin-top: 10px;">
+          Inside the custom Kotlin + OpenGL ES 3.0 engine powering <strong>The Unseen &mdash; Area 1051</strong>, its AI systems, procedural audio, Android build pipeline, and open-source licensing.
+        </p>
+      </div>
+    </section>
+
+    <div class="container docs-layout">
+      <aside class="toc-sidebar" aria-label="Documentation sections">
+        <div class="toc-title">Documentation</div>
+        <ul class="toc-list">
+          <li><a href="#engine">1. Deferred 2.5D Engine</a></li>
+          <li><a href="#systems">2. Gameplay &amp; AI Modules</a></li>
+          <li><a href="#audio">3. Audio &amp; Soundtrack</a></li>
+          <li><a href="#cloud">4. Game Jolt Cloud Sync</a></li>
+          <li><a href="#building">5. Building from Source</a></li>
+          <li><a href="#credits">6. Credits &amp; License</a></li>
+        </ul>
+      </aside>
+
+      <div class="doc-content">
+        <section class="doc-section" id="engine">
+          <h2>1. Custom OpenGL ES 3.0 Deferred 2.5D Engine</h2>
+          <p>
+            Rather than relying on a heavyweight third-party runtime, <em>The Unseen</em> runs on a bespoke Kotlin rendering pipeline targeting Android 8.0+ (<code>minSdk = 26</code>, <code>targetSdk = 35</code>, <code>compileSdk = 35</code>).
+          </p>
+          <ul>
+            <li><strong><code>GBufferFBO.kt</code> &amp; <code>ShaderProgram.kt</code>:</strong> Offscreen multi-target geometry buffer supporting real-time normal-mapped sprites, dynamic emissive masks, and multi-pass lighting.</li>
+            <li><strong><code>Renderer2D.kt</code> &amp; <code>TextureManager.kt</code>:</strong> Batched sprite and geometry rendering with albedo, normal, and emissive texture management.</li>
+            <li><strong>Atmospheric Post-Processing (<code>AtmosphereSystem.kt</code>):</strong> Shadow-casting volumetric light cones, multi-tap emissive bloom, ACES filmic tone mapping, FXAA anti-aliasing, wet puddle reflections, spinning backlit exhaust fans, swaying storm grass, forest fireflies, and a 3-layer camera-locked floating dust-mote &amp; bokeh overlay catching active beams.</li>
+            <li><strong>3D-Baked Sprite Assets:</strong> Characters, robotics, hounds, and environment props modeled and baked with matching normal and emissive maps via Blender Python tooling in <code>tools/</code>.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="systems">
+          <h2>2. Core Gameplay &amp; AI Modules</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Module</th><th>Responsibility</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>UnseenGame.kt</code></td><td>Core simulation loop, unified gamepad/touch/keyboard input routing, Neural Link state machine, and rendering coordination.</td></tr>
+                <tr><td><code>Chapter1Containment.kt</code></td><td>Room layouts, lighting rigs, laser cycles, containment pods, outlets, and wall stencils across all 8 seamless rooms of Area 1051.</td></tr>
+                <tr><td><code>AlienPlayer.kt</code></td><td>Player locomotion, crouching/cover zones, ledge/ladder climbing, adaptive camouflage cloak, and recharge gating.</td></tr>
+                <tr><td><code>VoltRobotAI.kt</code></td><td>Patrolling and player-possessed VOLT-MK3 robots with catwalk gravity, headlamp cones, muffled radio murmurs, zap, lure, and self-destruct.</td></tr>
+                <tr><td><code>SoldierAI.kt</code> &amp; <code>HeavyEnforcerAI.kt</code></td><td>Area 1051 guards and towering arc-enforcers with sweeping flashlights, yellow-to-red warning timing, and alert reactions.</td></tr>
+                <tr><td><code>SearchDroneAI.kt</code> &amp; <code>K9DogAI.kt</code></td><td>Aerial sweeping drones and relentless outdoor K9 pursuit hounds for the Containment Yard chase.</td></tr>
+                <tr><td><code>ProgressionSystem.kt</code> &amp; <code>ProgressionOverlay.kt</code></td><td>50-specimen registry definitions, deduplicated rescue/neutralization/ghost scoring, 7 trophies, and in-game dossier UI.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="doc-section" id="audio">
+          <h2>3. Procedural Audio &amp; Original Soundtrack</h2>
+          <ul>
+            <li><strong><code>AudioEngine.kt</code>:</strong> Dynamic stereo cavern ping-pong echo, heartbeat proximity swells when spotted, rain/storm ambience, muffled robot radio murmurs, and spatial foley cues.</li>
+            <li><strong>11 Original Dark-Industrial Tracks (by <code>xCONFLiCTiONx</code>):</strong> Blackwater Relay, Cold Aperture, Dead Frequency, Deep Telemetry, Ghost Carrier, Iron Horizon, Obsidian Fracture, Reactor Drift, Subsurface Protocol, Velvet Static, and Zero Meridian.</li>
+            <li><strong>Previewed on the Web:</strong> 6 curated tracks stream directly in the site's persistent top soundtrack bar and homepage deck (160 kbps stereo MP3 previews).</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="cloud">
+          <h2>4. Optional Game Jolt Cloud Sync</h2>
+          <p>
+            <code>GameJoltClient.kt</code> supports optional player-authenticated cloud storage using the user-scoped key <code>the_unseen_progress_v1</code>, union-merged with local progress so rescues and trophies are never lost or double-counted while playing offline.
+          </p>
+          <p style="margin-top: 10px;">
+            Developers building their own APK can copy <code>gamejolt.local.properties.example</code> to the gitignored <code>gamejolt.local.properties</code> before running <code>.\.build.ps1</code>. Never commit API keys, tokens, or signing keystores to Git.
+          </p>
+        </section>
+
+        <section class="doc-section" id="building">
+          <h2>5. Building from Source &amp; Previewing the Site</h2>
+          <pre><code># Build Release APK (and install/launch if an Android device is attached)
+.\.build.ps1
+
+# Build Debug APK targeting a specific ADB device
+.\.build.ps1 -Debug -Install -Launch -Device &lt;serial&gt;
+
+# Validate &amp; preview this website locally (http://localhost:8089)
+.\.build-web.ps1 -Serve
+
+# Deploy website/ to Cloudflare Pages
+.\.build-web.ps1 -Deploy</code></pre>
+        </section>
+
+        <section class="doc-section" id="credits">
+          <h2>6. Credits &amp; Open-Source License</h2>
+          <ul>
+            <li><strong>Design, Engine, Art &amp; Original Music:</strong> <code>xCONFLiCTiONx</code></li>
+            <li><strong>Canine Foley SFX (CC0 Public Domain):</strong> OpenGameArt contributors listed in <code>app/src/main/assets/sfx/CREDITS.txt</code> (Brandon Morris / HaelDB, qubodup, bonebrah).</li>
+            <li><strong>License:</strong> GNU General Public License v3.0 (<code>GPL-3.0</code>) &mdash; see <a href="https://github.com/xCONFLiCTiONx/The-Unseen/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE on GitHub &#8599;</a>.</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>&copy; The Unseen &bull; xCONFLiCTiONx &bull; GPL-3.0 License</div>
+      <div class="footer-links">
+        <a href="/">Overview</a>
+        <a href="/screenshots/">Screenshots</a>
+        <a href="/guide/">Player's Guide</a>
+        <a href="/specimens/">Specimens</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/main.js?v=20270101a" defer></script>
+</body>
+</html>

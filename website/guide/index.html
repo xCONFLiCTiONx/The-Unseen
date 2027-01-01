@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Player's Guide — The Unseen</title>
+  <meta name="description" content="Complete Player's Guide for The Unseen — Area 1051: all 8 rooms, stealth &amp; camouflage rules, Neural Link possession, VOLT-MK3 hijacking, outlet warping, and full controls.">
+  <meta name="theme-color" content="#181818">
+  <link rel="canonical" href="https://unseen.xconflictionx.cc/guide/">
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css?v=20270101a">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <header class="site-header">
+    <nav class="nav-wrap" aria-label="Main navigation">
+      <a href="/" class="brand">
+        <img src="/assets/icon.svg" alt="The Unseen emblem" width="34" height="34">
+        <span>The Unseen</span>
+      </a>
+      <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="navLinks" aria-label="Toggle navigation">&#9776;</button>
+      <ul class="nav-links" id="navLinks">
+        <li><a href="/">Overview</a></li>
+        <li><a href="/screenshots/">Screenshots</a></li>
+        <li><a href="/guide/" class="active" aria-current="page">Player's Guide</a></li>
+        <li><a href="/specimens/">Specimens</a></li>
+        <li><a href="/docs/">Docs</a></li>
+        <li><a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer">Contact</a></li>
+        <li><a href="https://github.com/xCONFLiCTiONx/The-Unseen" target="_blank" rel="noopener noreferrer" class="nav-cta">GitHub</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main-content">
+    <section class="page-banner">
+      <div class="container">
+        <div class="eyebrow eyebrow-bio eyebrow-pill">Field Manual</div>
+        <h1>The Unseen &mdash; Player's Guide</h1>
+        <p class="lead" style="margin-top: 10px;">
+          Everything you need to survive stealth encounters, hijack machines, warp through wall circuits, rescue specimens, and master the unified control layout in <strong>Chapter 1: Area 1051</strong>.
+        </p>
+      </div>
+    </section>
+
+    <div class="container docs-layout">
+      <aside class="toc-sidebar" aria-label="Guide sections">
+        <div class="toc-title">On This Page</div>
+        <ul class="toc-list">
+          <li><a href="#rooms">1. Area 1051 (8 Rooms)</a></li>
+          <li><a href="#stealth">2. Stealth &amp; Detection</a></li>
+          <li><a href="#neural-link">3. Neural Link &amp; Devices</a></li>
+          <li><a href="#volt-robots">4. Hijacking VOLT-MK3</a></li>
+          <li><a href="#outlet-warp">5. Plasma Outlet Warping</a></li>
+          <li><a href="#specimens-scoring">6. Specimens &amp; Playstyles</a></li>
+          <li><a href="#controls">7. Unified Controls</a></li>
+          <li><a href="#gamejolt">8. Game Jolt Sign-In</a></li>
+          <li><a href="#troubleshooting">9. Troubleshooting</a></li>
+        </ul>
+      </aside>
+
+      <div class="doc-content">
+        <section class="doc-section" id="rooms">
+          <h2>1. Objective: Escape Area 1051 (8 Seamless Rooms)</h2>
+          <p>
+            Wake inside the shattered glass of Containment Bay 01 and escape through all eight interconnected sectors of Chapter 1. You can backtrack, observe guard rhythms, release captive organisms, or clear rooms silently as a ghost.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>#</th><th>Room / Sector</th><th>Key Mechanics &amp; Threats</th><th>Specimen</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>01</strong></td><td>Containment Bay 01</td><td>Movement, ducking, cycling lasers, adaptive camouflage</td><td><code>SP-001</code> LUMEN-ECHO</td></tr>
+                <tr><td><strong>02</strong></td><td>Observation Chamber (Sector 02)</td><td>First Device Possession via the monitoring console</td><td><code>SP-002</code> GLASS-WEAVER</td></tr>
+                <tr><td><strong>03</strong></td><td>Research Wing (Sector 03)</td><td>VOLT-MK3 robots, aerial search drone, cameras, outlet warping</td><td><code>SP-003</code> ARC-MITE</td></tr>
+                <tr><td><strong>04</strong></td><td>Security Wing (Sector 04)</td><td>Blackout breaker puzzle, laser grid, Heavy Enforcer</td><td><code>SP-004</code> <span class="tag tag-violet">Anomaly</span></td></tr>
+                <tr><td><strong>05</strong></td><td>Coolant Conduit 05</td><td>Elevated catwalk patrol, turbine cover, bio-growth</td><td><code>SP-005</code> <span class="tag tag-violet">Anomaly</span></td></tr>
+                <tr><td><strong>06</strong></td><td>K9 Holding Airlock</td><td>Teaser attack hound, heavy enforcer catwalk, airlock exit</td><td><code>SP-006</code> K9-WHISPER</td></tr>
+                <tr><td><strong>07</strong></td><td>Containment Yard Chase</td><td>Stormy outdoor K9 pursuit through slamming blast gates</td><td><code>SP-007</code> CINDER-SHELL</td></tr>
+                <tr><td><strong>08</strong></td><td>Perimeter Forest</td><td>Rain-swept searchlight run &amp; returning rescued ally cameo</td><td><code>SP-008</code> PINE-WISP</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="doc-section" id="stealth">
+          <h2>2. Stealth, Light &amp; Detection</h2>
+          <ul>
+            <li><strong>Light kills your cover:</strong> Overhead spotlights, security cameras, search drones, and enemy flashlights expose you. When spotted, beams turn <strong>yellow for at least 1.65 seconds</strong> &mdash; your window to press <strong>BLEND</strong> or duck behind cover before they flash red and fire.</li>
+            <li><strong>Cover &amp; Crouching:</strong> Toggle <strong>DUCK</strong> behind consoles, machinery racks, boulders, barriers, trucks, or barrels. Staying crouched inside a hiding zone conceals you completely from distant threats and sweeping camera cones.</li>
+            <li><strong>Adaptive Camouflage (<code>BLEND</code>):</strong> Hold <kbd>LB</kbd> / <kbd>LT</kbd> / <kbd>Q</kbd> / <kbd>C</kbd> while grounded to bend light around yourself.</li>
+            <li><strong>Cycling Lasers:</strong> Lasers flicker dimly right before energizing. Block them with pushed steel crates or disable them via power breakers and relays.</li>
+          </ul>
+          <div class="callout callout-amber">
+            <strong>Important Cloak Rule:</strong> Once you release <code>BLEND</code> or exhaust your reserve, it <strong>locks until it recharges back to 100%</strong> (indicated by the amber ring around the touch button). Commit to each crossing deliberately.
+          </div>
+        </section>
+
+        <section class="doc-section" id="neural-link">
+          <h2>3. Neural Link &amp; Machine Possession</h2>
+          <p>
+            Activate <strong>Neural Link</strong> (<kbd>Y</kbd> / <kbd>&#9651;</kbd> / <kbd>F</kbd> / <kbd>Tab</kbd>) to scan nearby facility hardware. Drag the screen (or use the Right Stick) to pan for targets, cycle left/right, or tap directly. Targets beyond reach display <code>OUT OF RANGE</code>.
+          </p>
+          <div class="callout">
+            <strong>Your Body Remains Exposed:</strong> While linked or piloting a robot, your real alien body crouches in concentration and <strong>cannot blend or hide</strong>. If an enemy spots your real body, you die instantly.
+          </div>
+          <ul>
+            <li><strong><code>UNLOCK</code> / <code>BECOME</code> / <code>WARP</code> (<kbd>A</kbd> / <kbd>&#10005;</kbd> / <kbd>4</kbd>):</strong> Unlocks sealed doors (observation consoles require holding the link briefly), hijacks a robot, or warps between wall outlets.</li>
+            <li><strong><code>LURE</code> (<kbd>X</kbd> / <kbd>&#9633;</kbd> / <kbd>2</kbd>):</strong> Pings a device, camera, drone, robot, or remote wall alarm speaker to draw patrols away.</li>
+            <li><strong><code>SHUT OFF</code> / <code>BLACKOUT</code> (<kbd>LB</kbd> / <kbd>L1</kbd> / <kbd>1</kbd>):</strong> Temporarily kills lights, lasers, cameras, drones, or robots &mdash; watch for backup emergency scanners.</li>
+            <li><strong><code>OVERLOAD</code> / <code>EXPLODE</code> (<kbd>RB</kbd> / <kbd>R1</kbd> / <kbd>R3</kbd> / <kbd>3</kbd>):</strong> Heats up and detonates connected hardware, neutralizing nearby threats and forcing magnetic door locks open on a surge.</li>
+          </ul>
+          <p style="margin-top: 10px;">
+            <em>Observation Console tip:</em> Stand right beside the console and press <code>USE</code> (<kbd>X</kbd> / <kbd>R3</kbd> / <kbd>E</kbd>) or <code>LINK</code> (<kbd>Y</kbd> / <kbd>F</kbd>).
+          </p>
+        </section>
+
+        <section class="doc-section" id="volt-robots">
+          <h2>4. Hijacking VOLT-MK3 Robots</h2>
+          <ul>
+            <li>Link to a patrolling <strong>VOLT-MK3</strong> and press <strong><code>BECOME</code></strong> (<kbd>A</kbd> / <kbd>&#10005;</kbd> / <kbd>4</kbd>) to assume direct control.</li>
+            <li>Walk straight past guards in disguise, <strong>walk off elevated catwalk ledges</strong> using real robot gravity, hold <kbd>RT</kbd> / <kbd>R2</kbd> / <kbd>Shift</kbd> to run, fire <strong><code>ZAP</code></strong> (<kbd>A</kbd>), ping <strong><code>LURE</code></strong> (<kbd>X</kbd>), power down (<kbd>LB</kbd>), or arm <strong><code>BLOW UP</code></strong> (<kbd>RB</kbd> / <kbd>3</kbd>).</li>
+            <li>If another enemy witnesses your possessed robot attacking, they destroy the chassis and eject you back to your exposed body.</li>
+            <li>Unpossessed VOLT-MK3 units detect you inside their headlamp cone or at close range on the same floor &mdash; sneak beneath catwalks, behind walls, or stay behind them.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="outlet-warp">
+          <h2>5. Electrical Outlet Plasma Warping</h2>
+          <p>
+            Stand beside any glowing wall outlet (<code>OUTLET 3A/3B</code>, <code>4A/4B</code>, etc.) and press <strong><code>USE</code></strong> (<kbd>X</kbd> / <kbd>R3</kbd> / <kbd>E</kbd>) to launch as a burst of high-voltage plasma to its paired circuit. You can also select a target outlet inside <strong>Neural Link</strong> mode while standing next to a source outlet.
+          </p>
+        </section>
+
+        <section class="doc-section" id="specimens-scoring">
+          <h2>6. Specimens, Returning Allies &amp; Playstyles</h2>
+          <ul>
+            <li><strong>Permanent Registry:</strong> Approach glowing containment pods and press <code>USE</code>. Each rescued organism is permanently saved in your <strong>50-Specimen Registry</strong>.</li>
+            <li><strong>Returning Allies:</strong> Rescuing early anomalies (<code>SP-001</code> or <code>SP-005</code>) lets them return in <strong>Room 8 (Perimeter Forest)</strong> to disrupt tracking spotlights.</li>
+            <li><strong>Three Separate Score Categories:</strong> <em>Specimens Rescued</em> (unique IDs out of 50), <em>Enemies Neutralized</em> (defeated + disabled + hijacked, deduplicated per entity per run), and <em>Ghost Performance</em> (unique rooms cleared with zero alerts).</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="controls">
+          <h2>7. Unified Control Layout</h2>
+          <p>
+            Every gameplay mode maps to the exact same <strong>gamepad diamond + shoulder layout</strong> on both physical controllers and the touch HUD. Double-tap the floor on touchscreens to auto-walk to a spot or switch.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Position / Button</th>
+                  <th>Normal (<code>ALIEN</code>)</th>
+                  <th>Neural Link (<code>DEVICE_LINK</code>)</th>
+                  <th>Robot Possess (<code>ROBOT_POSSESS</code>)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Left Stick / D-Pad / <kbd>WASD</kbd></td><td>Move &amp; Climb</td><td>Cycle Target (<code>L/R</code>)</td><td>Walk (off ledges freely)</td></tr>
+                <tr><td>Right Stick</td><td>Camera Peek</td><td>Camera Peek</td><td>Camera Peek</td></tr>
+                <tr><td>Bottom &mdash; <kbd>A</kbd> / <kbd>&#10005;</kbd> / <kbd>Space</kbd></td><td>Jump</td><td>Primary (<code>UNLOCK</code> / <code>BECOME</code> / <code>WARP</code>)</td><td><code>ZAP</code></td></tr>
+                <tr><td>Right &mdash; <kbd>B</kbd> / <kbd>&#9675;</kbd> / <kbd>L3</kbd></td><td>Duck Toggle</td><td>Back / Disconnect</td><td>Back / Release Robot</td></tr>
+                <tr><td>Left &mdash; <kbd>X</kbd> / <kbd>&#9633;</kbd> / <kbd>E</kbd></td><td>Use / Release / Warp</td><td><code>LURE</code></td><td><code>LURE</code></td></tr>
+                <tr><td>Top &mdash; <kbd>Y</kbd> / <kbd>&#9651;</kbd> / <kbd>F</kbd> / <kbd>Tab</kbd></td><td>Neural Link</td><td>Unlink / Disconnect</td><td>Unlink / Release Robot</td></tr>
+                <tr><td>Top-Left &mdash; <kbd>LB</kbd> / <kbd>L1</kbd></td><td>Blend (Hold)</td><td><code>SHUT OFF</code> / <code>BLACKOUT</code> / <code>RESTORE</code></td><td><code>PWR OFF</code> (shuts down &amp; exits)</td></tr>
+                <tr><td>Left Trigger &mdash; <kbd>LT</kbd> / <kbd>L2</kbd></td><td>Blend (Hold)</td><td>&mdash;</td><td>&mdash;</td></tr>
+                <tr><td>Top-Right &mdash; <kbd>RB</kbd> / <kbd>R1</kbd> / <kbd>R3</kbd></td><td>&mdash; (<kbd>R3</kbd>: Use)</td><td><strong><code>EXPLODE</code> / <code>OVERLOAD</code></strong></td><td><strong><code>BLOW UP</code></strong></td></tr>
+                <tr><td>Right Trigger &mdash; <kbd>RT</kbd> / <kbd>R2</kbd> / <kbd>Shift</kbd></td><td><strong>Run (Hold)</strong></td><td>&mdash;</td><td><strong>Run (Hold)</strong></td></tr>
+                <tr><td>View (Select)</td><td>Specimen Registry</td><td>Specimen Registry</td><td>Specimen Registry</td></tr>
+                <tr><td>Menu (Start) / Xbox / <kbd>Esc</kbd></td><td>Pause</td><td>Back (Start) / Pause (Xbox)</td><td>Back (Start) / Pause (Xbox)</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 12px; font-size: 0.92rem;">
+            <strong>Keyboard quick keys inside <code>DEVICE_LINK</code>:</strong> <kbd>1</kbd> Power &bull; <kbd>2</kbd> Lure &bull; <kbd>3</kbd> Explode (also arms self-destruct while piloting a robot) &bull; <kbd>4</kbd> Unlock / Become / Warp.
+          </p>
+        </section>
+
+        <section class="doc-section" id="gamejolt">
+          <h2>8. Optional Game Jolt Cloud Sync</h2>
+          <ol>
+            <li>Open <strong>Main Menu &rarr; Game Jolt</strong>.</li>
+            <li>Tap <strong>Sign In / Setup</strong> (or press <kbd>X</kbd> on gamepad).</li>
+            <li>Enter your Game Jolt <strong>Username</strong> and <strong>Game Token</strong> (found under your profile menu &mdash; <em>not</em> your account password).</li>
+            <li>Tap <strong>Save &amp; Sync</strong> to union-merge cloud saves (<code>the_unseen_progress_v1</code>), post to the 3 leaderboards, and unlock trophies queued offline.</li>
+          </ol>
+        </section>
+
+        <section class="doc-section" id="troubleshooting">
+          <h2>9. Troubleshooting</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Issue</th><th>Fix</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Android warns <em>&ldquo;App blocked&rdquo;</em> / <em>&ldquo;Unknown source&rdquo;</em></td>
+                  <td>Normal for sideloaded beta APKs outside Google Play. Allow install from your browser or file manager once.</td>
+                </tr>
+                <tr>
+                  <td>Game Jolt sign-in fails</td>
+                  <td>Verify you entered your <strong>Game Token</strong> (not your login password) and have an active internet connection.</td>
+                </tr>
+                <tr>
+                  <td>Spotted too quickly</td>
+                  <td>Toggle <strong>DUCK</strong> behind consoles/boulders, reserve <strong>BLEND</strong> for lit gaps (wait for full recharge), or lure guards away via Neural Link.</td>
+                </tr>
+                <tr>
+                  <td>Audio levels or scene brightness</td>
+                  <td>Open <strong>Pause &rarr; Settings</strong> for independent Master, Music, SFX, and Brightness sliders.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>&copy; The Unseen &bull; xCONFLiCTiONx &bull; GPL-3.0 License</div>
+      <div class="footer-links">
+        <a href="/">Overview</a>
+        <a href="/screenshots/">Screenshots</a>
+        <a href="/guide/">Player's Guide</a>
+        <a href="/specimens/">Specimens</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://xconflictionx.cc/contact/" target="_blank" rel="noopener noreferrer">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/main.js?v=20270101a" defer></script>
+</body>
+</html>

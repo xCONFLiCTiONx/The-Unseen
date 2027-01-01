@@ -48,3 +48,6 @@ obj/
 _tmp_frames/
 __pycache__/
 *.pyc
+
+# Cloudflare Wrangler local cache
+.wrangler/

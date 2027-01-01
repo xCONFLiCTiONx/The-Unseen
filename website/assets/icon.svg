@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="60%">
+      <stop offset="0%" stop-color="#192830"/>
+      <stop offset="55%" stop-color="#0E1419"/>
+      <stop offset="100%" stop-color="#070A0D"/>
+    </radialGradient>
+    <radialGradient id="podGlow" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#7BFBE9" stop-opacity="0.62"/>
+      <stop offset="45%" stop-color="#2DD4BF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0078D4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#5EEAD4" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="frameMetal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7B8B99"/>
+      <stop offset="50%" stop-color="#4B5866"/>
+      <stop offset="100%" stop-color="#2A333D"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8DE9DF" stop-opacity="0.46"/>
+      <stop offset="48%" stop-color="#2A6E74" stop-opacity="0.68"/>
+      <stop offset="100%" stop-color="#112C34" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8A7236"/>
+      <stop offset="45%" stop-color="#E5C168"/>
+      <stop offset="100%" stop-color="#7E652B"/>
+    </linearGradient>
+    <filter id="eyeBloom" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Outer Rounded Badge -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)" stroke="#2C3A47" stroke-width="4"/>
+  <!-- Overhead Volumetric Shaft -->
+  <polygon points="94,14 162,14 214,228 42,228" fill="url(#beam)"/>
+  <!-- Ambient Pod Aura -->
+  <ellipse cx="128" cy="128" rx="92" ry="96" fill="url(#podGlow)"/>
+
+  <!-- Containment Pod Glass Core -->
+  <rect x="78" y="58" width="100" height="140" rx="6" fill="url(#glass)" stroke="#5EEAD4" stroke-opacity="0.38" stroke-width="2"/>
+  <!-- Subtle Specular Glass Streak -->
+  <rect x="88" y="64" width="12" height="128" rx="4" fill="#E0FFF9" fill-opacity="0.12"/>
+
+  <!-- Pod Side Struts -->
+  <rect x="66" y="54" width="14" height="148" rx="3" fill="url(#frameMetal)"/>
+  <rect x="176" y="54" width="14" height="148" rx="3" fill="url(#frameMetal)"/>
+  <rect x="62" y="120" width="20" height="16" rx="3" fill="#5D6D7C" stroke="#222B33" stroke-width="2"/>
+  <rect x="174" y="120" width="20" height="16" rx="3" fill="#5D6D7C" stroke="#222B33" stroke-width="2"/>
+
+  <!-- Brass Seal Rings -->
+  <rect x="76" y="58" width="104" height="10" rx="2" fill="url(#brass)"/>
+  <rect x="76" y="188" width="104" height="10" rx="2" fill="url(#brass)"/>
+
+  <!-- Top & Bottom Heavy Steel Caps -->
+  <rect x="58" y="34" width="140" height="24" rx="6" fill="url(#frameMetal)" stroke="#1E2730" stroke-width="2"/>
+  <rect x="58" y="198" width="140" height="24" rx="6" fill="url(#frameMetal)" stroke="#1E2730" stroke-width="2"/>
+  <!-- Rivets -->
+  <g fill="#232D36">
+    <circle cx="76" cy="46" r="3.5"/>
+    <circle cx="102" cy="46" r="3.5"/>
+    <circle cx="128" cy="46" r="3.5"/>
+    <circle cx="154" cy="46" r="3.5"/>
+    <circle cx="180" cy="46" r="3.5"/>
+    <circle cx="76" cy="210" r="3.5"/>
+    <circle cx="102" cy="210" r="3.5"/>
+    <circle cx="128" cy="210" r="3.5"/>
+    <circle cx="154" cy="210" r="3.5"/>
+    <circle cx="180" cy="210" r="3.5"/>
+  </g>
+
+  <!-- Iconic Glowing Bioluminescent Specimen Eyes -->
+  <g filter="url(#eyeBloom)">
+    <polygon points="104,128 112,119 122,119 126,128 122,137 112,137" fill="#E6FFFC"/>
+    <polygon points="130,128 134,119 144,119 152,128 144,137 134,137" fill="#E6FFFC"/>
+  </g>
+</svg>
