@@ -371,3 +371,20 @@ data class TapRipple(
     var age: Float = 0f,
     val maxAge: Float = 0.45f
 )
+
+data class SpecimenChamber(
+    val specimenId: String,
+    val x: Float,          // center X
+    val floorY: Float,     // bottom resting Y
+    val w: Float = 112f,
+    val h: Float = 152f,
+    var released: Boolean = false,
+    var releaseAnimTimer: Float = 0f, // >0 plays escaping bioluminescent drift upward!
+    var encountered: Boolean = false,
+    val interactRadius: Float = 96f,
+    val isOutdoorCasing: Boolean = false
+) {
+    fun centerY(): Float = floorY - h * 0.5f
+    fun isNear(px: Float, py: Float): Boolean =
+        kotlin.math.hypot(px - x, (py - 36f) - centerY()) <= interactRadius
+}

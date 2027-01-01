@@ -13,7 +13,7 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.*
 
 enum class ScreenMode {
-    MAIN_MENU, PLAYING, PAUSED, SETTINGS, CHAPTER_COMPLETE
+    MAIN_MENU, PLAYING, PAUSED, SETTINGS, REGISTRY, STATS, GAMEJOLT, CHAPTER_COMPLETE
 }
 
 enum class ControlMode {
@@ -60,6 +60,8 @@ class UnseenGLSurfaceView(
 ) : GLSurfaceView(context), GLSurfaceView.Renderer {
 
     private val prefs = context.getSharedPreferences("the_unseen_v3", Context.MODE_PRIVATE)
+    private val progression = ProgressionManager(context)
+    private val gameJolt = GameJoltClient(context, progression)
     private val audio = AudioEngine(context)
     private lateinit var renderer: Renderer2D
     private lateinit var level: Chapter1Containment
@@ -105,6 +107,17 @@ class UnseenGLSurfaceView(
 
     @Volatile private var screenMode = ScreenMode.MAIN_MENU
     private var prevMenuMode = ScreenMode.MAIN_MENU
+    private var prevRegMode = ScreenMode.MAIN_MENU
+    private var prevStatsMode = ScreenMode.MAIN_MENU
+    private var prevGjMode = ScreenMode.STATS
+    private var regPage = 0
+    private var regSelectedIdx = 0
+    private var allyCameoShown = false
+    private var mainPillRegRect = RectF()
+    private var mainPillStatsRect = RectF()
+    private var mainPillGjRect = RectF()
+    private var lastSavedRoomIdx = 1
+    private var lastStatsPushTime = 0f
 
     private var camX = 0f
     private var camY = 60f
@@ -176,6 +189,7 @@ class UnseenGLSurfaceView(
     private var uiBitmap: Bitmap? = null
     private var uiCanvas: Canvas? = null
     private val stencilType = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val progOverlay = ProgressionOverlay(stencilType)
 
     init {
         setEGLContextClientVersion(3)
@@ -184,6 +198,16 @@ class UnseenGLSurfaceView(
         isFocusable = true
         isFocusableInTouchMode = true
         loadSettings()
+        progression.onTrophyUnlocked = { def ->
+            audio.playSfx("unlock_chime", 0.92f)
+            gameJolt.onTrophyUnlocked(def)
+        }
+        progression.onStatsChanged = {
+            if (timeSec - lastStatsPushTime >= 5f) {
+                lastStatsPushTime = timeSec
+                gameJolt.pushProgressSilently()
+            }
+        }
     }
 
     private fun loadSettings() {
@@ -254,6 +278,7 @@ class UnseenGLSurfaceView(
         tm.loadPair("ext_fg_tree", "env/ext_fg_tree_albedo.png", null)
 
         level = Chapter1Containment(soldierMeta, dogMeta, droneMeta, heavyMeta, voltMeta)
+        syncChambersWithProgression()
         player = AlienPlayer(level.startX, level.startY, alienMeta)
         dummySafePlayer = AlienPlayer(-99999f, -99999f, alienMeta).apply { isHidden = true; isDead = true }
         atmosphere = AtmosphereSystem(level.worldWidth, level.ceilingY, level.floorY, level.exteriorStartX, level.obsShift)
@@ -298,6 +323,8 @@ class UnseenGLSurfaceView(
             updateGame(dt)
         } else {
             timeSec += rawDt
+            progression.updateBanners(rawDt)
+            if (toastTimer > 0f) toastTimer -= rawDt
             if (screenMode == ScreenMode.MAIN_MENU) {
                 camX = 0f
                 camY = 62f + sin(timeSec * 0.55f) * 3f
@@ -322,8 +349,34 @@ class UnseenGLSurfaceView(
         // 2. Real-Time Shadow-Cast Normal-Mapped Lighting + Volumetric Haze Pass
         renderer.renderLightsAndVolumetrics(lights, solids, cX, viewW, timeSec)
         atmosphere.renderVolumetricAtmosphere(renderer, cX, viewW, timeSec)
-        if (player.camoAmount > 0.02f || tracerShots.isNotEmpty() || explosions.isNotEmpty() || controlMode == ControlMode.OUTLET_WARP || controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) {
+        if (player.camoAmount > 0.02f || tracerShots.isNotEmpty() || explosions.isNotEmpty() || controlMode == ControlMode.OUTLET_WARP || controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS || level.chambers.isNotEmpty()) {
             renderer.beginVolumetricParticles()
+            for (ch in level.chambers) {
+                if (ch.x < cX - 180f || ch.x > cX + viewW + 180f) continue
+                val spec = SpecimenCatalog.get(ch.specimenId) ?: continue
+                if (!ch.released) {
+                    val pulse = 0.72f + 0.28f * sin(timeSec * 2.8f + ch.x * 0.01f)
+                    val bob = sin(timeSec * 1.9f + ch.x * 0.02f) * (ch.h * 0.045f)
+                    val bioY = ch.centerY() + bob
+                    renderer.drawSoftGlow(ch.x, bioY, ch.w * 1.45f, ch.h * 1.15f, spec.accentR, spec.accentG, spec.accentB, 0.38f * pulse)
+                    renderer.drawSoftGlow(ch.x, bioY, ch.w * 0.56f, ch.h * 0.42f, spec.accentR, spec.accentG, spec.accentB, 0.72f * pulse)
+                    renderer.drawSoftGlow(ch.x, bioY, ch.w * 0.26f, ch.h * 0.20f, 0.90f, 1.0f, 0.98f, 0.85f * pulse)
+                } else if (ch.releaseAnimTimer > 0f) {
+                    val p = (1f - ch.releaseAnimTimer / 1.8f).coerceIn(0f, 1f)
+                    renderer.drawSoftGlow(ch.x, ch.centerY() - p * 120f, 110f * (1f - p * 0.4f), 110f * (1f - p * 0.4f), spec.accentR, spec.accentG, spec.accentB, (1f - p) * 0.85f)
+                }
+            }
+            val allyId = getForestAllySpecimenId()
+            if (allyId != null) {
+                val allySpec = SpecimenCatalog.get(allyId)
+                val allyX = level.obsShift + 10940f
+                val allyY = level.floorY - 118f + sin(timeSec * 2.4f) * 14f
+                if (allySpec != null && allyX in (cX - 160f)..(cX + viewW + 160f)) {
+                    val p = 0.78f + 0.22f * sin(timeSec * 4.2f)
+                    renderer.drawSoftGlow(allyX, allyY, 130f, 130f, allySpec.accentR, allySpec.accentG, allySpec.accentB, 0.56f * p)
+                    renderer.drawSoftGlow(allyX, allyY, 44f, 44f, 0.92f, 1.0f, 0.96f, 0.78f * p)
+                }
+            }
             if (player.camoAmount > 0.02f && controlMode != ControlMode.OUTLET_WARP) player.renderCamoAura(renderer, timeSec)
             for (ex in explosions) {
                 val p = (ex.age / ex.maxAge).coerceIn(0f, 1f)
@@ -414,6 +467,8 @@ class UnseenGLSurfaceView(
 
     private fun updateGame(dt: Float) {
         timeSec += dt
+        progression.updateBanners(dt)
+        gameJolt.tickSession(dt)
         shakeAmt = max(0f, shakeAmt - dt * 18f)
         closeCallFlash = max(0f, closeCallFlash - dt * 2.8f)
         if (toastTimer > 0f) toastTimer -= dt
@@ -674,11 +729,14 @@ class UnseenGLSurfaceView(
             )
 
             if (input.interactPressed) {
+                val nearChamber = level.chambers.firstOrNull { !it.released && it.isNear(player.x, player.y) }
                 val nearConsole = level.devices.firstOrNull {
                     it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y)
                 }
                 val nearOutlet = level.outlets.firstOrNull { it.isNear(player.x, player.y) }
-                if (nearConsole != null) {
+                if (nearChamber != null) {
+                    releaseSpecimenChamber(nearChamber)
+                } else if (nearConsole != null) {
                     enterLinkMode()
                 } else if (nearOutlet != null) {
                     val dest = nextOutletInCircuit(nearOutlet)
@@ -715,6 +773,7 @@ class UnseenGLSurfaceView(
             player.lightExposure = min(1f, player.lightExposure + dt * rate)
             if (player.lightExposure >= 1f) {
                 player.isCaptured = true
+                progression.recordDetection(currentRoomId())
                 shakeAmt = 10f
                 audio.playSfx("alert_sting", 0.95f)
                 audio.playSfx("alarm_distant", 0.85f)
@@ -736,6 +795,7 @@ class UnseenGLSurfaceView(
                 val (ex, ey) = las.clippedEnd(solidsWithCrates)
                 if (las.intersectsPlayer(pCol, ex, ey)) {
                     player.isDead = true
+                    progression.recordDetection(currentRoomId())
                     shakeAmt = 11f
                     audio.playSfx("alert_sting", 0.95f)
                     audio.playSfx("capture_death", 0.95f)
@@ -751,6 +811,7 @@ class UnseenGLSurfaceView(
         for (c in level.cameras) {
             if (alienVulnerable) {
                 c.update(dt, player, solidsWithCrates, audio) { alertX ->
+                    progression.recordDetection(currentRoomId())
                     for (s in level.soldiers) s.alertFromRadio(alertX)
                     for (vr in level.voltRobots) vr.alertFromRadio(alertX)
                     for (h in level.heavies) h.alertFromRadio(alertX)
@@ -770,6 +831,7 @@ class UnseenGLSurfaceView(
                 dr.update(
                     dt, player, solidsWithCrates, audio,
                     onAlertBackup = { ax ->
+                        progression.recordDetection(currentRoomId())
                         for (s in level.soldiers) if (abs(s.x - dr.x) < 900f) s.alertFromRadio(ax)
                         for (vr in level.voltRobots) if (abs(vr.x - dr.x) < 900f) vr.alertFromRadio(ax)
                         for (h in level.heavies) if (abs(h.x - dr.x) < 900f) h.alertFromRadio(ax)
@@ -845,11 +907,13 @@ class UnseenGLSurfaceView(
 
         // Stationary Guards (Zone 1 ONLY!)
         for (s in level.soldiers) {
+            val wasAlert = s.state == SoldierState.ALERT
             for (ev in emittedSounds) s.hearSound(ev)
             if (alienVulnerable) {
                 s.update(
                     dt, player, solids, audio,
                     onRadioBackup = { tx ->
+                        progression.recordDetection(currentRoomId())
                         for (other in level.soldiers) {
                             if (other.id != s.id && abs(other.x - s.x) < 1200f) other.alertFromRadio(tx)
                         }
@@ -876,6 +940,9 @@ class UnseenGLSurfaceView(
                 // Guards keep standing watch and visibly pivot their lights toward lure pings!
                 s.update(dt, dummySafePlayer, solids, audio, {}, {}, { _, _, _, _ -> })
             }
+            if (!wasAlert && s.state == SoldierState.ALERT) {
+                progression.recordDetection(currentRoomId())
+            }
             if (!s.isDead) {
                 val d = hypot(s.x - player.x, s.y - player.y)
                 if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.35f))
@@ -887,11 +954,13 @@ class UnseenGLSurfaceView(
         // Volt Robots (patrolling back & forth, electrocute alien, possessable!)
         for (vr in level.voltRobots) {
             if (vr.isPossessed) continue
+            val wasAlert = vr.state == SoldierState.ALERT
             for (ev in emittedSounds) vr.hearSound(ev)
             if (alienVulnerable) {
                 vr.updateAI(
                     dt, player, solids, audio,
                     onRadioBackup = { tx ->
+                        progression.recordDetection(currentRoomId())
                         for (other in level.voltRobots) {
                             if (other.id != vr.id && abs(other.x - vr.x) < 1000f) other.alertFromRadio(tx)
                         }
@@ -915,6 +984,9 @@ class UnseenGLSurfaceView(
                     vr.updateAI(dt, dummySafePlayer, solids, audio, {}, { _, _, _, _ -> })
                 }
             }
+            if (!wasAlert && vr.state == SoldierState.ALERT) {
+                progression.recordDetection(currentRoomId())
+            }
             if (!vr.isDead) {
                 val d = hypot(vr.x - player.x, vr.y - player.y)
                 if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.30f))
@@ -925,6 +997,7 @@ class UnseenGLSurfaceView(
 
         // Heavy Containment Enforcers
         for (h in level.heavies) {
+            val wasAlert = h.state == SoldierState.ALERT
             for (ev in emittedSounds) h.hearSound(ev)
             if (alienVulnerable) {
                 h.update(
@@ -948,6 +1021,9 @@ class UnseenGLSurfaceView(
                 )
             } else {
                 h.update(dt, dummySafePlayer, solids, audio, {}, { _, _, _, _ -> }, {})
+            }
+            if (!wasAlert && h.state == SoldierState.ALERT) {
+                progression.recordDetection(currentRoomId())
             }
             if (!h.isDead) {
                 val d = hypot(h.x - player.x, h.y - player.y)
@@ -975,10 +1051,49 @@ class UnseenGLSurfaceView(
             }
         }
 
+        // Specimen Chambers encounter detection, release animation & Room 8 returning ally cameo!
+        for (ch in level.chambers) {
+            if (ch.releaseAnimTimer > 0f) ch.releaseAnimTimer = max(0f, ch.releaseAnimTimer - dt)
+            if (!ch.encountered && abs(player.x - ch.x) < 230f && abs(player.y - ch.floorY) < 130f) {
+                ch.encountered = true
+                progression.markEncountered(ch.specimenId)
+            }
+        }
+        val allyId = getForestAllySpecimenId()
+        if (allyId != null && !allyCameoShown && player.x >= level.obsShift + 10620f) {
+            allyCameoShown = true
+            progression.markReEncountered(allyId)
+            atmosphere.emitImpactSparks(level.obsShift + 10940f, level.floorY - 118f, count = 18)
+            audio.playSfx("unlock_chime", 0.78f, 0.35f, 1.28f)
+            // Rescued ally softly scrambles nearby forest drone/camera lock to help you escape!
+            level.drones.firstOrNull { it.id == "drone_forest" }?.let { it.detectProgress = max(0f, it.detectProgress - 0.8f) }
+            level.cameras.firstOrNull { it.id == "cam_ext_tower2" }?.let { it.detectProgress = 0f }
+        }
+
+        // Room transition & Ghost Performance tracking (never based on seconds invisible!)
+        val curRoom = level.rooms.firstOrNull { player.x >= it.minX && player.x < it.maxX } ?: level.rooms.last()
+        progression.currentRoomId = curRoom.id
+        if (curRoom.number > lastSavedRoomIdx) {
+            for (rNum in lastSavedRoomIdx until curRoom.number) {
+                val doneRoom = level.rooms.firstOrNull { it.number == rNum } ?: continue
+                recordBypassedInRoom(doneRoom)
+                val ghostCleared = progression.completeRoom(doneRoom.id)
+                if (ghostCleared) {
+                    showToast("GHOST CLEAR · ${doneRoom.name.uppercase()}")
+                }
+            }
+            lastSavedRoomIdx = curRoom.number
+        }
+
         // Escape exit
         if (player.x >= level.exitX) {
             chapterFade = min(1f, chapterFade + dt * 0.65f)
-            if (chapterFade >= 1f) screenMode = ScreenMode.CHAPTER_COMPLETE
+            if (chapterFade >= 1f) {
+                recordBypassedInRoom(level.rooms.last())
+                progression.recordChapterComplete(level.rooms.size)
+                gameJolt.pushProgressSilently()
+                screenMode = ScreenMode.CHAPTER_COMPLETE
+            }
         }
 
         atmosphere.update(dt, timeSec, camX, viewW, player.x, player.y, player.vx, level.soldiers)
@@ -1165,6 +1280,9 @@ class UnseenGLSurfaceView(
         dev.switchId?.let { sid ->
             level.switches.firstOrNull { it.id == sid }?.let { it.activated = off }
         }
+        if (off) {
+            progression.recordNeutralization("dev_${dev.id}", NeutralizationKind.DISABLED)
+        }
     }
 
     private fun unlockDeviceDoors(dev: ControllableDevice) {
@@ -1232,26 +1350,27 @@ class UnseenGLSurfaceView(
 
         var kills = 0
         for (s in level.soldiers) {
-            if (!s.isDead && hypot(s.x - bx, (s.y - 72f) - by) <= radius) { s.kill(); kills++ }
+            if (!s.isDead && hypot(s.x - bx, (s.y - 72f) - by) <= radius) { s.kill(); progression.recordNeutralization(s.id, NeutralizationKind.DEFEATED); kills++ }
         }
         for (vr in level.voltRobots) {
             if (!vr.isDead && hypot(vr.x - bx, vr.centerY() - by) <= radius) {
                 vr.destroy(null)
+                progression.recordNeutralization(vr.id, NeutralizationKind.DEFEATED)
                 if (possessedRobot?.id == vr.id) ejectFromRobot(destroyed = true)
                 kills++
             }
         }
         for (h in level.heavies) {
-            if (!h.isDead && hypot(h.x - bx, (h.y - 90f) - by) <= radius) { h.kill(); kills++ }
+            if (!h.isDead && hypot(h.x - bx, (h.y - 90f) - by) <= radius) { h.kill(); progression.recordNeutralization(h.id, NeutralizationKind.DEFEATED); kills++ }
         }
         for (dg in level.dogs) {
-            if (!dg.isDead && hypot(dg.x - bx, (dg.y - 32f) - by) <= radius) { dg.kill(); kills++ }
+            if (!dg.isDead && hypot(dg.x - bx, (dg.y - 32f) - by) <= radius) { dg.kill(); progression.recordNeutralization(dg.id, NeutralizationKind.DEFEATED); kills++ }
         }
         for (dr in level.drones) {
-            if (!dr.destroyed && hypot(dr.x - bx, dr.y - by) <= radius) { dr.destroyed = true; dr.light.enabled = false; kills++ }
+            if (!dr.destroyed && hypot(dr.x - bx, dr.y - by) <= radius) { dr.destroyed = true; dr.light.enabled = false; progression.recordNeutralization(dr.id, NeutralizationKind.DEFEATED); kills++ }
         }
         for (c in level.cameras) {
-            if (!c.destroyed && hypot(c.x - bx, c.y - by) <= radius) { c.destroyed = true; c.light.enabled = false }
+            if (!c.destroyed && hypot(c.x - bx, c.y - by) <= radius) { c.destroyed = true; c.light.enabled = false; progression.recordNeutralization(c.id, NeutralizationKind.DEFEATED) }
         }
         if (kills > 0) showToast("BOOM — $kills NEUTRALIZED")
         else showToast("OVERHEATED & EXPLODED")
@@ -1323,6 +1442,7 @@ class UnseenGLSurfaceView(
             is LinkTarget.Robot -> {
                 t.robot.startReboot()
                 t.robot.rebootTimer = 5.5f
+                progression.recordNeutralization("volt_off_${t.robot.id}", NeutralizationKind.DISABLED)
                 audio.playSfx("switch_throw", 0.78f)
                 showToast("ROBOT POWERED DOWN")
             }
@@ -1374,6 +1494,7 @@ class UnseenGLSurfaceView(
                     t.robot.isPossessed = true
                     t.robot.rebootTimer = 0f
                     t.robot.rogueExposedTimer = 0f
+                    progression.recordNeutralization("volt_hijack_${t.robot.id}", NeutralizationKind.HIJACKED)
                     controlMode = ControlMode.ROBOT_POSSESS
                     audio.playSfx("link_enter", 0.85f, 0f, 1.18f)
                     showToast("PILOTING VOLT-MK3")
@@ -1418,34 +1539,34 @@ class UnseenGLSurfaceView(
         // Electrocute any enemy in front of the Tesla prongs!
         for (s in level.soldiers) {
             if (!s.isDead && inArc(s.x, s.y - 72f)) {
-                s.kill(); hitX = s.x; hitY = s.y - 72f; hitSomething = true; break
+                s.kill(); progression.recordNeutralization(s.id, NeutralizationKind.DEFEATED); hitX = s.x; hitY = s.y - 72f; hitSomething = true; break
             }
         }
         if (!hitSomething) {
             for (other in level.voltRobots) {
                 if (other.id != vr.id && !other.isDead && inArc(other.x, other.centerY())) {
-                    other.destroy(null); hitX = other.x; hitY = other.centerY(); hitSomething = true; break
+                    other.destroy(null); progression.recordNeutralization(other.id, NeutralizationKind.DEFEATED); hitX = other.x; hitY = other.centerY(); hitSomething = true; break
                 }
             }
         }
         if (!hitSomething) {
             for (h in level.heavies) {
                 if (!h.isDead && inArc(h.x, h.y - 90f)) {
-                    h.kill(); hitX = h.x; hitY = h.y - 90f; hitSomething = true; break
+                    h.kill(); progression.recordNeutralization(h.id, NeutralizationKind.DEFEATED); hitX = h.x; hitY = h.y - 90f; hitSomething = true; break
                 }
             }
         }
         if (!hitSomething) {
             for (dg in level.dogs) {
                 if (!dg.isDead && inArc(dg.x, dg.y - 34f)) {
-                    dg.kill(); hitX = dg.x; hitY = dg.y - 34f; hitSomething = true; break
+                    dg.kill(); progression.recordNeutralization(dg.id, NeutralizationKind.DEFEATED); hitX = dg.x; hitY = dg.y - 34f; hitSomething = true; break
                 }
             }
         }
         if (!hitSomething) {
             for (dr in level.drones) {
                 if (!dr.destroyed && inArc(dr.x, dr.y)) {
-                    dr.destroyed = true; dr.light.enabled = false; hitX = dr.x; hitY = dr.y; hitSomething = true; break
+                    dr.destroyed = true; dr.light.enabled = false; progression.recordNeutralization(dr.id, NeutralizationKind.DEFEATED); hitX = dr.x; hitY = dr.y; hitSomething = true; break
                 }
             }
         }
@@ -1506,6 +1627,9 @@ class UnseenGLSurfaceView(
         for (lid in sw.targetLightIds) level.lights.firstOrNull { it.id == lid }?.enabled = !sw.activated
         for (cid in sw.targetCameraIds) level.cameras.firstOrNull { it.id == cid }?.enabled = !sw.activated
         for (lid in sw.targetLaserIds) level.lasers.firstOrNull { it.id == lid }?.enabled = !sw.activated
+        if (sw.activated) {
+            progression.recordNeutralization("sw_${sw.id}", NeutralizationKind.DISABLED)
+        }
         sw.targetDoorId?.let { did ->
             val door = level.doors.firstOrNull { it.id == did }
             if (door != null && !door.isOpen) {
@@ -1642,7 +1766,51 @@ class UnseenGLSurfaceView(
             }
         }
 
-        // 5b. Remote Alarm Speakers (industrial PA horn mounted high on walls!)
+        // 5b. Interactive Specimen Containment Chambers (SP-001 .. SP-008)
+        val intactPodTex = tm.getPair("containment_pod_intact")
+        val brokenPodTex = tm.getPair("containment_pod_broken")
+        for (ch in level.chambers) {
+            if (ch.x + ch.w < cX - 120f || ch.x - ch.w > cX + viewW + 120f) continue
+            val spec = SpecimenCatalog.get(ch.specimenId) ?: continue
+            val left = ch.x - ch.w * 0.5f
+            val top = ch.floorY - ch.h
+            renderer.drawContactShadow(ch.x, ch.floorY + 2f, ch.w * 1.05f, 14f, 0.46f)
+            if (ch.released) {
+                renderer.drawSprite(brokenPodTex, left, top, ch.w, ch.h, tintR = 0.86f, tintG = 0.90f, tintB = 0.92f)
+                renderer.drawSolidRect(ch.x - 10f, ch.floorY - 12f, 20f, 4.5f, 0.20f, 0.95f, 0.62f, 1f, 0.22f, 1.1f, 0.72f)
+            } else {
+                renderer.drawSprite(intactPodTex, left, top, ch.w, ch.h)
+                val pulse = 0.68f + 0.32f * sin(timeSec * 3.0f + ch.x * 0.015f)
+                val bob = sin(timeSec * 1.9f + ch.x * 0.02f) * (ch.h * 0.045f)
+                val bioY = ch.centerY() + bob
+                // Soft dark organic core + expressive tiny bioluminescent eyes (zero boxy rect!)
+                renderer.drawContactShadow(ch.x, bioY, ch.w * 0.30f, ch.h * 0.24f, alpha = 0.42f)
+                renderer.drawSolidRect(ch.x - 5.5f, bioY - 3.5f, 3.2f, 3.2f, 1f, 1f, 1f, 0.96f, spec.accentR * 2.4f * pulse, spec.accentG * 2.4f * pulse, spec.accentB * 2.4f * pulse)
+                renderer.drawSolidRect(ch.x + 2.5f, bioY - 3.5f, 3.2f, 3.2f, 1f, 1f, 1f, 0.96f, spec.accentR * 2.4f * pulse, spec.accentG * 2.4f * pulse, spec.accentB * 2.4f * pulse)
+                // Containment status lock bar at base
+                val lockCol = if (ch.isNear(player.x, player.y)) 1.85f else 1.0f
+                renderer.drawSolidRect(
+                    ch.x - 14f, ch.floorY - 12f, 28f, 5f,
+                    spec.accentR, spec.accentG, spec.accentB, 1f,
+                    spec.accentR * lockCol * pulse, spec.accentG * lockCol * pulse, spec.accentB * lockCol * pulse
+                )
+            }
+        }
+
+        // 5c. Returning Rescued Specimen Ally Cameo in Room 8 Perimeter Forest!
+        val forestAllyId = getForestAllySpecimenId()
+        if (forestAllyId != null) {
+            val aSpec = SpecimenCatalog.get(forestAllyId)
+            val ax = level.obsShift + 10940f
+            val ay = level.floorY - 118f + sin(timeSec * 2.4f) * 14f
+            if (aSpec != null && ax in (cX - 100f)..(cX + viewW + 100f)) {
+                renderer.drawContactShadow(ax, ay, 22f, 22f, alpha = 0.35f)
+                renderer.drawSolidRect(ax - 4.5f, ay - 3f, 3.2f, 3.2f, 1f, 1f, 1f, 1f, 2.2f, 2.2f, 2.2f)
+                renderer.drawSolidRect(ax + 1.8f, ay - 3f, 3.2f, 3.2f, 1f, 1f, 1f, 1f, 2.2f, 2.2f, 2.2f)
+            }
+        }
+
+        // 5d. Remote Alarm Speakers (industrial PA horn mounted high on walls!)
         for (spk in level.speakers) {
             if (spk.x < cX - 80f || spk.x > cX + viewW + 80f) continue
             // Steel mounting bracket & horn housing
@@ -1880,6 +2048,7 @@ class UnseenGLSurfaceView(
                 c.drawCircle(sx, sy, 10f + p * 34f, rp)
             }
             drawMinimalTouchHud(c, w, h)
+            progOverlay.drawInGameBanners(c, w, h, progression)
         } else if (screenMode == ScreenMode.MAIN_MENU) {
             // Subtle atmospheric gradient scrim on right side — leaves the live alien & pod crystal clear!
             val scrim = Paint().apply {
@@ -1898,29 +2067,52 @@ class UnseenGLSurfaceView(
             val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(122, 198, 204); textAlign = Paint.Align.CENTER; textSize = h * 0.028f; letterSpacing = 0.38f
             }
-            c.drawText("THE UNSEEN", w * 0.5f, h * 0.25f, tp)
-            c.drawText("AREA 1051", w * 0.5f, h * 0.32f, sp)
-            drawMenuButtons(c, w, h, listOf("START GAME", "CONTINUE", "SETTINGS", "EXIT"))
+            c.drawText("THE UNSEEN", w * 0.5f, h * 0.22f, tp)
+            c.drawText("AREA 1051", w * 0.5f, h * 0.285f, sp)
+            drawMenuButtons(c, w, h, listOf("START GAME", "CONTINUE", "SETTINGS", "EXIT"), startYFrac = 0.35f, bhFrac = 0.082f, gapFrac = 0.018f)
+
+            // Compact bottom progression bar (Registry, Stats/Trophies, Game Jolt)
+            val pillW = min(w * 0.24f, 290f)
+            val pillH = h * 0.072f
+            val pillGap = w * 0.022f
+            val pillY = h * 0.875f
+            val rowL = w * 0.5f - (pillW * 3 + pillGap * 2) * 0.5f
+            mainPillRegRect = RectF(rowL, pillY, rowL + pillW, pillY + pillH)
+            mainPillStatsRect = RectF(rowL + pillW + pillGap, pillY, rowL + pillW * 2 + pillGap, pillY + pillH)
+            mainPillGjRect = RectF(rowL + (pillW + pillGap) * 2, pillY, rowL + pillW * 3 + pillGap * 2, pillY + pillH)
+            drawMainPill(c, mainPillRegRect, "REGISTRY ${progression.rescuedCount}/50", Color.rgb(74, 228, 216))
+            drawMainPill(c, mainPillStatsRect, "STATS & TROPHIES", Color.rgb(245, 178, 76))
+            drawMainPill(c, mainPillGjRect, if (gameJolt.isAuthenticated) "GJ: ${gameJolt.username.uppercase()}" else "GAME JOLT", if (gameJolt.isAuthenticated) Color.rgb(96, 238, 192) else Color.rgb(122, 204, 236))
         } else if (screenMode == ScreenMode.PAUSED) {
             c.drawColor(Color.argb(175, 4, 8, 12))
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(225, 234, 240); textAlign = Paint.Align.CENTER; textSize = h * 0.072f; letterSpacing = 0.26f
+                color = Color.rgb(225, 234, 240); textAlign = Paint.Align.CENTER; textSize = h * 0.068f; letterSpacing = 0.26f
             }
-            c.drawText("PAUSED", w * 0.5f, h * 0.26f, tp)
-            drawMenuButtons(c, w, h, listOf("RESUME", "RESTART CHECKPOINT", "SETTINGS", "MAIN MENU"))
+            c.drawText("PAUSED", w * 0.5f, h * 0.20f, tp)
+            drawMenuButtons(
+                c, w, h,
+                listOf("RESUME", "REGISTRY (${progression.rescuedCount}/50)", "STATS & TROPHIES", "RESTART CHECKPOINT", "SETTINGS", "MAIN MENU"),
+                startYFrac = 0.27f, bhFrac = 0.078f, gapFrac = 0.016f
+            )
         } else if (screenMode == ScreenMode.SETTINGS) {
             c.drawColor(Color.argb(205, 4, 8, 12))
             drawSettingsMenu(c, w, h)
+        } else if (screenMode == ScreenMode.REGISTRY) {
+            progOverlay.drawRegistryScreen(c, w, h, progression, regPage, regSelectedIdx)
+        } else if (screenMode == ScreenMode.STATS) {
+            progOverlay.drawStatsScreen(c, w, h, progression, gameJolt)
+        } else if (screenMode == ScreenMode.GAMEJOLT) {
+            progOverlay.drawGameJoltScreen(c, w, h, progression, gameJolt)
+            if (toastTimer > 0f) {
+                val mp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb((min(1f, toastTimer) * 235).toInt(), 130, 236, 224)
+                    textAlign = Paint.Align.CENTER; textSize = h * 0.024f; letterSpacing = 0.14f; typeface = stencilType
+                }
+                c.drawText(toastMsg, w * 0.5f, h * 0.955f, mp)
+            }
         } else if (screenMode == ScreenMode.CHAPTER_COMPLETE) {
-            c.drawColor(Color.rgb(4, 8, 12))
-            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(228, 238, 244); textAlign = Paint.Align.CENTER; textSize = h * 0.072f; letterSpacing = 0.26f
-            }
-            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(122, 198, 204); textAlign = Paint.Align.CENTER; textSize = h * 0.030f; letterSpacing = 0.18f
-            }
-            c.drawText("ESCAPED AREA 1051", w * 0.5f, h * 0.38f, tp)
-            c.drawText("TAP TO RETURN TO MENU", w * 0.5f, h * 0.48f, sp)
+            progOverlay.drawChapterCompleteDebrief(c, w, h, progression, gameJolt)
+            progOverlay.drawInGameBanners(c, w, h, progression)
         }
     }
 
@@ -2003,6 +2195,14 @@ class UnseenGLSurfaceView(
                 typeface = stencilType
                 letterSpacing = 0.14f
                 setShadowLayer(6f, 0f, 2f, Color.argb(200, 0, 0, 0))
+            }
+            for (ch in level.chambers) {
+                if (ch.released || !ch.isNear(player.x, player.y)) continue
+                val sx = (ch.x - cX) * scale
+                val sy = (ch.floorY - ch.h - 14f - cY) * scale
+                val spec = SpecimenCatalog.get(ch.specimenId)
+                val label = if (spec?.isSecret == true) "ANOMALY ${ch.specimenId} [USE]" else "RELEASE ${ch.specimenId} [USE]"
+                c.drawText(label, sx, sy, tagP)
             }
             for (dev in level.devices) {
                 if (dev.kind != DeviceKind.OBSERVATION_CONSOLE || dev.exploded) continue
@@ -2273,9 +2473,10 @@ class UnseenGLSurfaceView(
                 c.drawArc(RectF(camoCx - rr, camoCy - rr, camoCx + rr, camoCy + rr), -90f, player.camoEnergy.coerceIn(0f, 1f) * 360f, false,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { color = arcCol; style = Paint.Style.STROKE; strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND })
             }
+            val nearChamber = level.chambers.any { !it.released && it.isNear(player.x, player.y) }
             val nearConsole = level.devices.any { it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y) }
             drawCircleActionBtn(c, linkBtnCx, linkBtnCy, linkBtnR, "LINK", pressed = false, active = nearConsole, iconType = 9, activeColor = Color.rgb(92, 226, 252))
-            drawCircleActionBtn(c, useCx, useCy, useR, if (nearConsole) "CONSOLE" else if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearOutlet || nearConsole, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = Color.rgb(96, 228, 255))
+            drawCircleActionBtn(c, useCx, useCy, useR, if (nearChamber) "RELEASE" else if (nearConsole) "CONSOLE" else if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearChamber || nearOutlet || nearConsole, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = if (nearChamber) Color.rgb(74, 240, 198) else Color.rgb(96, 228, 255))
         }
 
         // --- TOP-RIGHT PAUSE ---
@@ -2608,9 +2809,158 @@ class UnseenGLSurfaceView(
         input.moveY = input.moveY.coerceIn(-1f, 1f)
     }
 
+    private fun currentRoomId(): String {
+        val r = level.rooms.firstOrNull { player.x >= it.minX && player.x < it.maxX } ?: level.rooms.last()
+        return r.id
+    }
+
+    private fun getForestAllySpecimenId(): String? = when {
+        "SP-001" in progression.rescuedIds -> "SP-001"
+        "SP-005" in progression.rescuedIds -> "SP-005"
+        else -> null
+    }
+
+    private fun syncChambersWithProgression() {
+        for (ch in level.chambers) {
+            ch.released = ch.specimenId in progression.rescuedIds
+            ch.encountered = ch.specimenId in progression.encounteredIds || ch.released
+        }
+    }
+
+    private fun releaseSpecimenChamber(ch: SpecimenChamber) {
+        if (ch.released) return
+        ch.released = true
+        ch.encountered = true
+        ch.releaseAnimTimer = 1.8f
+        atmosphere.emitImpactSparks(ch.x, ch.centerY(), count = 24)
+        shakeAmt = max(shakeAmt, 5.2f)
+        audio.playSfx("unlock_chime", 0.94f)
+        audio.playSfx("door_hydraulic", 0.58f, 0f, 1.32f)
+        progression.rescueSpecimen(ch.specimenId)
+    }
+
+    private fun recordBypassedInRoom(room: RoomDef) {
+        for (s in level.soldiers) {
+            if (!s.isDead && s.x in room.minX..room.maxX && s.state != SoldierState.ALERT) {
+                progression.recordNeutralization(s.id, NeutralizationKind.BYPASSED)
+            }
+        }
+        for (vr in level.voltRobots) {
+            if (!vr.isDead && !vr.isPossessed && vr.x in room.minX..room.maxX && vr.state != SoldierState.ALERT) {
+                progression.recordNeutralization(vr.id, NeutralizationKind.BYPASSED)
+            }
+        }
+        for (h in level.heavies) {
+            if (!h.isDead && h.x in room.minX..room.maxX && h.state != SoldierState.ALERT) {
+                progression.recordNeutralization(h.id, NeutralizationKind.BYPASSED)
+            }
+        }
+        for (dr in level.drones) {
+            if (!dr.destroyed && dr.x in room.minX..room.maxX && dr.detectProgress < 0.9f) {
+                progression.recordNeutralization(dr.id, NeutralizationKind.BYPASSED)
+            }
+        }
+    }
+
+    private fun drawMainPill(c: Canvas, r: RectF, label: String, accent: Int) {
+        val ar = Color.red(accent); val ag = Color.green(accent); val ab = Color.blue(accent)
+        c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(176, 10, 18, 24) })
+        c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(205, ar, ag, ab); style = Paint.Style.STROKE; strokeWidth = 2.0f
+        })
+        c.drawText(label, r.centerX(), r.centerY() + r.height() * 0.14f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = stencilType; textSize = r.height() * 0.30f; letterSpacing = 0.10f
+        })
+    }
+
+    private fun showGameJoltConfigDialog() {
+        post {
+            val ctx = context
+            val scroll = android.widget.ScrollView(ctx).apply {
+                setBackgroundColor(Color.rgb(18, 22, 28))
+            }
+            val layout = android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(44, 30, 44, 18)
+            }
+            scroll.addView(layout)
+
+            fun addHint(text: String) {
+                layout.addView(android.widget.TextView(ctx).apply {
+                    this.text = text
+                    setTextColor(Color.rgb(142, 184, 198))
+                    textSize = 12f
+                    setPadding(0, 12, 0, 2)
+                })
+            }
+            fun addInput(hint: String, initial: String, secret: Boolean = false): android.widget.EditText {
+                return android.widget.EditText(ctx).apply {
+                    this.hint = hint
+                    setText(initial)
+                    setTextColor(Color.rgb(236, 244, 248))
+                    setHintTextColor(Color.rgb(104, 122, 134))
+                    setSingleLine(true)
+                    inputType = if (secret) {
+                        android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    } else {
+                        android.text.InputType.TYPE_CLASS_TEXT
+                    }
+                    layout.addView(this)
+                }
+            }
+
+            addHint("PLAYER ACCOUNT (gamejolt.com -> Game Token)")
+            val userIn = addInput("Game Jolt Username", gameJolt.username)
+            val tokenIn = addInput("Game Token", gameJolt.userToken, secret = true)
+
+            addHint("GAME API SETTINGS (Dashboard -> Game API -> API Settings)")
+            val gameIdIn = addInput("Game ID (numeric)", gameJolt.gameId)
+            val privKeyIn = addInput("Private Key", gameJolt.privateKey, secret = true)
+
+            addHint("SCORE TABLE IDs (Dashboard -> Game API -> Scores)")
+            val tblRescuedIn = addInput("Specimens Rescued Table ID", gameJolt.tableRescuedId)
+            val tblNeutIn = addInput("Enemies Neutralized Table ID", gameJolt.tableNeutralizedId)
+            val tblGhostIn = addInput("Ghost Performance Table ID", gameJolt.tableGhostId)
+
+            addHint("TROPHY IDs (Optional — Dashboard -> Game API -> Trophies)")
+            val trophyInputs = linkedMapOf<String, android.widget.EditText>()
+            for (tr in TrophyCatalog.all) {
+                trophyInputs[tr.id] = addInput("${tr.title} (${tr.tier.label}) ID", gameJolt.trophyApiId(tr.id))
+            }
+
+            android.app.AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Game Jolt Setup & Sign In")
+                .setView(scroll)
+                .setPositiveButton("Save & Sync") { _, _ ->
+                    val tMap = trophyInputs.mapValues { it.value.text.toString().trim() }
+                    queueEvent {
+                        gameJolt.saveConfig(
+                            gameIdIn.text.toString(),
+                            privKeyIn.text.toString(),
+                            userIn.text.toString(),
+                            tokenIn.text.toString(),
+                            tblRescuedIn.text.toString(),
+                            tblNeutIn.text.toString(),
+                            tblGhostIn.text.toString(),
+                            tMap
+                        )
+                        gameJolt.authenticateAndSync { msg ->
+                            queueEvent { showToast(msg.uppercase()) }
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
     private fun startNewGame() {
         audio.stopDogSounds()
+        progression.startNewRun()
+        allyCameoShown = false
+        lastSavedRoomIdx = 1
         level.rebuild()
+        syncChambersWithProgression()
         checkpointX = level.startX; checkpointY = level.startY
         saveCheckpoint(checkpointX, checkpointY)
         crouchToggled = false
@@ -2627,6 +2977,8 @@ class UnseenGLSurfaceView(
     private fun continueGame() {
         audio.stopDogSounds()
         level.rebuild()
+        syncChambersWithProgression()
+        lastSavedRoomIdx = (level.rooms.firstOrNull { checkpointX >= it.minX && checkpointX < it.maxX } ?: level.rooms.first()).number
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
@@ -2640,6 +2992,8 @@ class UnseenGLSurfaceView(
     private fun restartAtCheckpoint() {
         audio.stopDogSounds()
         level.rebuild()
+        syncChambersWithProgression()
+        lastSavedRoomIdx = (level.rooms.firstOrNull { checkpointX >= it.minX && checkpointX < it.maxX } ?: level.rooms.first()).number
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
@@ -2668,8 +3022,8 @@ class UnseenGLSurfaceView(
     }
 
     private fun menuItemCount(): Int = when (screenMode) {
-        ScreenMode.SETTINGS -> 6
-        ScreenMode.MAIN_MENU, ScreenMode.PAUSED -> 4
+        ScreenMode.SETTINGS, ScreenMode.PAUSED -> 6
+        ScreenMode.MAIN_MENU -> 4
         else -> 1
     }
 
@@ -2954,10 +3308,77 @@ class UnseenGLSurfaceView(
     }
 
     private fun handleMenuTap(x: Float, y: Float) {
-        if (screenMode == ScreenMode.CHAPTER_COMPLETE) { screenMode = ScreenMode.MAIN_MENU; return }
+        when (screenMode) {
+            ScreenMode.CHAPTER_COMPLETE -> {
+                when {
+                    progOverlay.completeRegRect.contains(x, y) -> {
+                        prevRegMode = ScreenMode.MAIN_MENU
+                        screenMode = ScreenMode.REGISTRY
+                    }
+                    progOverlay.completeMenuRect.contains(x, y) -> {
+                        selectedMenuIdx = 0
+                        screenMode = ScreenMode.MAIN_MENU
+                    }
+                }
+                return
+            }
+            ScreenMode.REGISTRY -> {
+                when {
+                    progOverlay.regBackRect.contains(x, y) -> screenMode = prevRegMode
+                    progOverlay.regPrevRect.contains(x, y) && regPage > 0 -> { regPage -= 1; regSelectedIdx = 0 }
+                    progOverlay.regNextRect.contains(x, y) && regPage < 4 -> { regPage += 1; regSelectedIdx = 0 }
+                    else -> {
+                        for (i in 0 until 10) {
+                            if (progOverlay.registrySlotRects[i].contains(x, y)) {
+                                regSelectedIdx = i
+                                audio.playSfx("switch_throw", 0.35f, 0f, 1.45f)
+                                break
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            ScreenMode.STATS -> {
+                when {
+                    progOverlay.statsBackRect.contains(x, y) -> screenMode = prevStatsMode
+                    progOverlay.statsGjRect.contains(x, y) -> {
+                        prevGjMode = ScreenMode.STATS
+                        screenMode = ScreenMode.GAMEJOLT
+                    }
+                }
+                return
+            }
+            ScreenMode.GAMEJOLT -> {
+                when {
+                    progOverlay.gjBackRect.contains(x, y) -> screenMode = prevGjMode
+                    progOverlay.gjSignInRect.contains(x, y) -> showGameJoltConfigDialog()
+                    progOverlay.gjSyncRect.contains(x, y) && gameJolt.isReady && !gameJolt.isBusy -> {
+                        gameJolt.authenticateAndSync { msg ->
+                            queueEvent { showToast(msg.uppercase()) }
+                        }
+                    }
+                    progOverlay.gjSignOutRect.contains(x, y) && gameJolt.hasUserCredentials -> {
+                        gameJolt.signOut()
+                        showToast("SIGNED OUT")
+                    }
+                }
+                return
+            }
+            ScreenMode.MAIN_MENU -> {
+                when {
+                    mainPillRegRect.contains(x, y) -> { prevRegMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.REGISTRY; return }
+                    mainPillStatsRect.contains(x, y) -> { prevStatsMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.STATS; return }
+                    mainPillGjRect.contains(x, y) -> { prevGjMode = ScreenMode.MAIN_MENU; screenMode = ScreenMode.GAMEJOLT; return }
+                }
+            }
+            else -> {}
+        }
         val w = screenW.toFloat(); val h = screenH.toFloat()
-        val bw = min(w * 0.36f, 440f); val bh = h * 0.090f; val gap = h * 0.022f
-        val startY = h * (if (screenMode == ScreenMode.SETTINGS) 0.38f else 0.42f)
+        val bw = min(w * 0.36f, 440f)
+        val bh = h * (if (screenMode == ScreenMode.PAUSED) 0.078f else 0.082f)
+        val gap = h * (if (screenMode == ScreenMode.PAUSED) 0.016f else 0.018f)
+        val startY = h * (if (screenMode == ScreenMode.PAUSED) 0.27f else 0.35f)
         if (x < w * 0.5f - bw * 0.5f || x > w * 0.5f + bw * 0.5f || y < startY) return
         activateMenuItem(((y - startY) / (bh + gap)).toInt())
     }
@@ -2970,9 +3391,12 @@ class UnseenGLSurfaceView(
                 3 -> onExitApp()
             }
             ScreenMode.PAUSED -> when (idx) {
-                0 -> screenMode = ScreenMode.PLAYING; 1 -> restartAtCheckpoint()
-                2 -> { prevMenuMode = ScreenMode.PAUSED; selectedMenuIdx = 0; screenMode = ScreenMode.SETTINGS }
-                3 -> { selectedMenuIdx = 0; screenMode = ScreenMode.MAIN_MENU }
+                0 -> screenMode = ScreenMode.PLAYING
+                1 -> { prevRegMode = ScreenMode.PAUSED; screenMode = ScreenMode.REGISTRY }
+                2 -> { prevStatsMode = ScreenMode.PAUSED; screenMode = ScreenMode.STATS }
+                3 -> restartAtCheckpoint()
+                4 -> { prevMenuMode = ScreenMode.PAUSED; selectedMenuIdx = 0; screenMode = ScreenMode.SETTINGS }
+                5 -> { selectedMenuIdx = 0; screenMode = ScreenMode.MAIN_MENU }
             }
             ScreenMode.SETTINGS -> when (idx) {
                 0 -> applySettingsSlider(0, if (audio.masterVolume >= 0.99f) 0f else audio.masterVolume + 0.10f, false)
@@ -3044,14 +3468,32 @@ class UnseenGLSurfaceView(
                 if (screenMode != ScreenMode.PLAYING) {
                     val count = menuItemCount()
                     when (code) {
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> selectedMenuIdx = (selectedMenuIdx + count - 1) % count
-                        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> selectedMenuIdx = (selectedMenuIdx + 1) % count
-                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, -1)
-                        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, 1)
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> {
+                            if (screenMode == ScreenMode.REGISTRY) regSelectedIdx = (regSelectedIdx + 8) % 10
+                            else selectedMenuIdx = (selectedMenuIdx + count - 1) % count
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> {
+                            if (screenMode == ScreenMode.REGISTRY) regSelectedIdx = (regSelectedIdx + 2) % 10
+                            else selectedMenuIdx = (selectedMenuIdx + 1) % count
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
+                            if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, -1)
+                            else if (screenMode == ScreenMode.REGISTRY && regPage > 0) { regPage -= 1; regSelectedIdx = 0 }
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
+                            if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, 1)
+                            else if (screenMode == ScreenMode.REGISTRY && regPage < 4) { regPage += 1; regSelectedIdx = 0 }
+                        }
                         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE -> activateMenuItem(selectedMenuIdx)
                         KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ESCAPE -> {
-                            if (screenMode == ScreenMode.SETTINGS) { selectedMenuIdx = 0; settingsDragRow = -1; screenMode = prevMenuMode }
-                            else if (screenMode == ScreenMode.PAUSED) screenMode = ScreenMode.PLAYING
+                            when (screenMode) {
+                                ScreenMode.SETTINGS -> { selectedMenuIdx = 0; settingsDragRow = -1; screenMode = prevMenuMode }
+                                ScreenMode.REGISTRY -> screenMode = prevRegMode
+                                ScreenMode.STATS -> screenMode = prevStatsMode
+                                ScreenMode.GAMEJOLT -> screenMode = prevGjMode
+                                ScreenMode.PAUSED -> screenMode = ScreenMode.PLAYING
+                                else -> {}
+                            }
                         }
                     }
                     return@queueEvent
@@ -3093,5 +3535,5 @@ class UnseenGLSurfaceView(
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean = if (event != null) handleKeyEvent(event) else super.onKeyUp(keyCode, event)
     fun onHostPause() { audio.pauseAll(); queueEvent { if (screenMode == ScreenMode.PLAYING) screenMode = ScreenMode.PAUSED } }
     fun onHostResume() { audio.startStems() }
-    fun onHostDestroy() { audio.release() }
+    fun onHostDestroy() { gameJolt.shutdown(); audio.release() }
 }

@@ -1,0 +1,20 @@
+# Copy this file to gamejolt.local.properties (gitignored!) and fill in values from:
+# https://gamejolt.com/dashboard -> Your Game -> Game API
+# Leave blank to configure inside the in-game Game Jolt menu instead.
+
+game_id=
+private_key=
+
+# 3 Score Table IDs (all Descending)
+table_rescued_id=
+table_neutralized_id=
+table_ghost_id=
+
+# 7 Trophy IDs (4 Specimen Milestones + 3 Secret/Mastery)
+trophy_first_contact=
+trophy_liberator=
+trophy_species_guardian=
+trophy_great_escape=
+trophy_unusual_biology=
+trophy_phantom_subject=
+trophy_machine_whisperer=

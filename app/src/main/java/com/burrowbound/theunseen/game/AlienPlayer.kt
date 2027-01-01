@@ -125,7 +125,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             }
             camoAmount = min(1f, camoAmount + dt * 4.2f)
             val movingUnderCamo = abs(input.moveX) > 0.12f
-            val drainRate = if (movingUnderCamo) 0.22f else 0.13f
+            val drainRate = if (movingUnderCamo) 0.095f else 0.050f
             camoEnergy = max(0f, camoEnergy - dt * drainRate)
             if (camoEnergy <= 0.001f) {
                 camoDepletedLock = true
@@ -133,9 +133,9 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             }
         } else {
             camoAmount = max(0f, camoAmount - dt * 4.5f)
-            val rechargeRate = if (visibility < 0.25f) 0.28f else 0.20f
+            val rechargeRate = if (visibility < 0.25f) 0.38f else 0.26f
             camoEnergy = min(1f, camoEnergy + dt * rechargeRate)
-            if (camoDepletedLock && camoEnergy >= 0.28f) {
+            if (camoDepletedLock && camoEnergy >= 0.20f) {
                 camoDepletedLock = false
             }
         }

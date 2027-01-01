@@ -30,6 +30,7 @@ Thumbs.db
 *.keystore
 .env*
 settings.json
+gamejolt.local.properties
 *.db
 *.pow
 *.pfx

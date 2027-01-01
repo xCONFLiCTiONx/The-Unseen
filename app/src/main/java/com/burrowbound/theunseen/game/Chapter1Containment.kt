@@ -49,6 +49,8 @@ class Chapter1Containment(
     val devices = mutableListOf<ControllableDevice>()
     val speakers = mutableListOf<AlarmSpeaker>()
     val outlets = mutableListOf<ElectricalOutlet>()
+    val chambers = mutableListOf<SpecimenChamber>()
+    val rooms = mutableListOf<RoomDef>()
     val props = mutableListOf<PropVisual>()
     val stencils = mutableListOf<WallStencil>()
 
@@ -63,7 +65,31 @@ class Chapter1Containment(
         staticSolids.clear(); lights.clear(); switches.clear(); doors.clear()
         crates.clear(); ladders.clear(); hidingZones.clear()
         checkpoints.clear(); soldiers.clear(); voltRobots.clear(); dogs.clear(); drones.clear(); heavies.clear()
-        cameras.clear(); lasers.clear(); devices.clear(); speakers.clear(); outlets.clear(); props.clear(); stencils.clear()
+        cameras.clear(); lasers.clear(); devices.clear(); speakers.clear(); outlets.clear(); chambers.clear(); rooms.clear(); props.clear(); stencils.clear()
+
+        // Define exact 8 room boundaries for Ghost Performance & room-bypass tracking
+        rooms += RoomDef("room_1", 1, "Containment Bay 01", 0f, 1150f)
+        rooms += RoomDef("room_2", 2, "Observation Chamber", 1150f, 2550f)
+        rooms += RoomDef("room_3", 3, "Research Wing", 2550f, 3850f)
+        rooms += RoomDef("room_4", 4, "Security Wing", 3850f, 5250f)
+        rooms += RoomDef("room_5", 5, "Coolant Conduit 05", 5250f, 6450f)
+        rooms += RoomDef("room_6", 6, "K9 Holding Airlock", 6450f, 7750f)
+        rooms += RoomDef("room_7", 7, "Containment Yard Chase", 7750f, 10980f)
+        rooms += RoomDef("room_8", 8, "Perimeter Forest", 10980f, worldWidth)
+
+        // =====================================================================
+        // AREA 1051 PLAYABLE SPECIMEN CHAMBERS (SP-001 .. SP-008 of 50!)
+        // SP-004 (Security Catwalk) & SP-005 (Bio-Growth) are secret anomalies.
+        // Rescuing SP-001 or SP-005 triggers an ally cameo in Room 8 Forest!
+        // =====================================================================
+        chambers += SpecimenChamber("SP-001", 431f, floorY, w = 182f, h = 242f, interactRadius = 115f)
+        chambers += SpecimenChamber("SP-002", 1935f, floorY, w = 122f, h = 166f, interactRadius = 104f)
+        chambers += SpecimenChamber("SP-003", sx(1910f), floorY - 165f, w = 104f, h = 142f, interactRadius = 100f)
+        chambers += SpecimenChamber("SP-004", sx(2795f), floorY - 165f, w = 104f, h = 142f, interactRadius = 100f)
+        chambers += SpecimenChamber("SP-005", sx(5111f), floorY, w = 116f, h = 158f, interactRadius = 104f)
+        chambers += SpecimenChamber("SP-006", sx(6075f), floorY, w = 108f, h = 148f, interactRadius = 100f)
+        chambers += SpecimenChamber("SP-007", sx(7260f), floorY, w = 108f, h = 148f, interactRadius = 120f, isOutdoorCasing = true)
+        chambers += SpecimenChamber("SP-008", sx(10485f), floorY, w = 110f, h = 150f, interactRadius = 108f, isOutdoorCasing = true)
 
         // Continuous solid main floor (dry throughout — zero swimming!)
         staticSolids += Rect2D(-120f, floorY, worldWidth + 120f, 200f, blocksLight = true)
@@ -84,7 +110,7 @@ class Chapter1Containment(
 
         props += PropVisual("wall_lab_window", 420f, ceilingY + 10f, 320f, 300f, layer = -1)
         props += PropVisual("containment_pod_broken", 145f, floorY - 242f, 182f, 242f, layer = 0)
-        props += PropVisual("containment_pod_intact", 340f, floorY - 242f, 182f, 242f, layer = 0)
+        // SP-001 interactive chamber renders dynamically at (431, floorY) replacing static pod!
         props += PropVisual("hazmat_rack", 565f, floorY - 190f, 152f, 190f, layer = 0)
         hidingZones += HidingZone("hide_z1_hazmat", Rect2D(568f, floorY - 64f, 92f, 64f, blocksLight = false))
         props += PropVisual("ceiling_fixture", 190f, ceilingY, 140f, 52f, layer = 0)
@@ -356,7 +382,7 @@ class Chapter1Containment(
         )
 
         props += PropVisual("bio_growth", sx(4885f), floorY - 220f, 224f, 220f, layer = 0)
-        props += PropVisual("containment_pod_broken", sx(5020f), floorY - 242f, 182f, 242f, layer = 0)
+        // SP-005 anomalous specimen pod renders dynamically at sx(5111f) beside bio_growth!
         lights += LightSource("l_bio", sx(4990f), floorY - 120f, (Math.PI * 0.5).toFloat(), 1.35f, 260f, 0.55f, LightType.EMERGENCY_PULSE, r = 0.24f, g = 0.90f, b = 0.72f, canDetectPlayer = false)
         checkpoints += Checkpoint("cp_3", sx(5140f), floorY)
 
