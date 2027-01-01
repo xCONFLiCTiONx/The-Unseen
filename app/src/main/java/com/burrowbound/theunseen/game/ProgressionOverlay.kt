@@ -11,6 +11,8 @@ import kotlin.math.*
  * - PERSONAL STATS & TROPHIES dashboard (3 core pillars + neutralization breakdown + 7 trophies)
  * - GAME JOLT Account, Scoreboard, Trophy & Cloud Save status panel
  * - Enhanced Chapter Complete debrief card
+ *
+ * Every text label uses drawFitText / drawWrappedText so nothing ever overflows its container.
  */
 class ProgressionOverlay(private val monoType: Typeface) {
 
@@ -31,18 +33,32 @@ class ProgressionOverlay(private val monoType: Typeface) {
     var completeMenuRect = RectF()
     var completeRegRect = RectF()
 
+    private fun drawFitText(c: Canvas, text: String, x: Float, y: Float, maxW: Float, paint: Paint) {
+        val p = Paint(paint)
+        val safeW = max(1f, maxW)
+        val mw = p.measureText(text)
+        if (mw > safeW) {
+            p.textSize = max(8f, p.textSize * (safeW / mw))
+        }
+        c.drawText(text, x, y, p)
+    }
+
     fun drawInGameBanners(c: Canvas, w: Float, h: Float, prog: ProgressionManager) {
         val unit = min(w, h)
-        // 1. SPECIMEN REGISTRY UPDATED Card (slides cleanly from bottom-center-top so touch controls stay unobstructed!)
+        val margin = unit * 0.032f
+        val trophyW = min(w * 0.25f, 380f)
+
+        // 1. SPECIMEN REGISTRY UPDATED Card
         prog.activeRegistryBanner?.let { b ->
             val inFrac = (b.age / 0.35f).coerceIn(0f, 1f)
             val outFrac = ((b.maxAge - b.age) / 0.45f).coerceIn(0f, 1f)
             val alpha = min(inFrac, outFrac)
             val slideY = (1f - inFrac) * (-unit * 0.06f)
 
-            val cardW = min(w * 0.52f, 940f)
+            val cardW = min(w * 0.50f, 820f)
             val cardH = unit * 0.168f
-            val left = (w - cardW) * 0.5f + unit * 0.04f
+            val minLeft = if (prog.activeTrophyBanner != null) margin + trophyW + 20f else margin
+            val left = max(minLeft, (w - cardW) * 0.5f).coerceAtMost(w - cardW - margin)
             val top = unit * 0.088f + slideY
             val r = RectF(left, top, left + cardW, top + cardH)
 
@@ -59,10 +75,9 @@ class ProgressionOverlay(private val monoType: Typeface) {
                 style = Paint.Style.STROKE
                 strokeWidth = 2.4f
             })
-            // Left specimen glow emblem
             val badgeCx = left + cardH * 0.46f
             val badgeCy = r.centerY()
-            val badgeR = cardH * 0.28f
+            val badgeR = cardH * 0.27f
             c.drawCircle(badgeCx, badgeCy, badgeR * 1.18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 48).toInt(), ar, ag, ab)
             })
@@ -74,72 +89,67 @@ class ProgressionOverlay(private val monoType: Typeface) {
                 color = Color.argb((alpha * 230).toInt(), ar, ag, ab)
             })
 
-            val tx = left + cardH * 0.90f
-            val maxTxtW = (r.right - 26f) - tx
-            fun drawFit(text: String, y: Float, paint: Paint) {
-                val mw = paint.measureText(text)
-                if (mw > maxTxtW && mw > 1f) paint.textSize *= (maxTxtW / mw)
-                c.drawText(text, tx, y, paint)
-            }
+            val tx = left + cardH * 0.88f
+            val maxTxtW = (r.right - 24f) - tx
 
             val hdr = if (b.isReEncounter) "SPECIMEN RE-ENCOUNTERED" else "SPECIMEN REGISTRY UPDATED"
-            drawFit(hdr, top + cardH * 0.25f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, hdr, tx, top + cardH * 0.25f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(a255, ar, ag, ab)
-                typeface = monoType; textSize = cardH * 0.135f; letterSpacing = 0.12f
+                typeface = monoType; textSize = cardH * 0.130f; letterSpacing = 0.11f
             })
             val numStr = b.specimen.number.toString().padStart(2, '0')
             val statusSub = if (b.isReEncounter) "ALLY SIGNAL DETECTED" else "SPECIMEN RELEASED"
-            drawFit("$numStr / ${b.totalCount}  ·  $statusSub", top + cardH * 0.49f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, "$numStr / ${b.totalCount}  ·  $statusSub", tx, top + cardH * 0.49f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(a255, 238, 246, 250)
-                typeface = monoType; textSize = cardH * 0.168f; letterSpacing = 0.05f
+                typeface = monoType; textSize = cardH * 0.165f; letterSpacing = 0.05f
             })
-            drawFit("${b.specimen.id} · ${b.specimen.codename}  (${b.specimen.classification})", top + cardH * 0.69f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, "${b.specimen.id} · ${b.specimen.codename} (${b.specimen.classification})", tx, top + cardH * 0.69f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 214).toInt(), 176, 206, 218)
-                textSize = cardH * 0.118f
+                textSize = cardH * 0.115f
             })
             val rem = (b.totalCount - b.rescuedCount).coerceAtLeast(0)
-            val footer = if (b.isReEncounter) "Status: FREE · RETURNED IN PERIMETER FOREST" else "Status: RELEASED   |   Rescued: ${b.rescuedCount}   Remaining: $rem"
-            drawFit(footer, top + cardH * 0.87f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val footer = if (b.isReEncounter) "Status: FREE · RETURNED IN PERIMETER FOREST" else "Status: RELEASED  |  Rescued: ${b.rescuedCount}  Remaining: $rem"
+            drawFitText(c, footer, tx, top + cardH * 0.87f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 232).toInt(), 132, 238, 194)
-                typeface = monoType; textSize = cardH * 0.110f; letterSpacing = 0.04f
+                typeface = monoType; textSize = cardH * 0.106f; letterSpacing = 0.04f
             })
         }
 
-        // 2. Milestone Trophy Unlocked Toast (subtle top-left strip so it never collides with Pause or Registry card)
+        // 2. Milestone Trophy Unlocked Toast
         prog.activeTrophyBanner?.let { tb ->
             val inFrac = (tb.age / 0.30f).coerceIn(0f, 1f)
             val outFrac = ((tb.maxAge - tb.age) / 0.45f).coerceIn(0f, 1f)
             val alpha = min(inFrac, outFrac)
-            val tw = min(w * 0.24f, 390f)
-            val th = unit * 0.105f
-            val tx = unit * 0.032f
-            val ty = unit * 0.032f + (1f - inFrac) * (-24f)
-            val r = RectF(tx, ty, tx + tw, ty + th)
+            val th = unit * 0.108f
+            val tx = margin
+            val ty = margin + (1f - inFrac) * (-24f)
+            val r = RectF(tx, ty, tx + trophyW, ty + th)
             val tc = tb.trophy.tier.colorHex
             val tr = Color.red(tc); val tg = Color.green(tc); val tbCol = Color.blue(tc)
 
             c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb((alpha * 226).toInt(), 10, 14, 18)
+                color = Color.argb((alpha * 230).toInt(), 10, 14, 18)
             })
             c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 235).toInt(), tr, tg, tbCol)
                 style = Paint.Style.STROKE; strokeWidth = 2.4f
             })
-            c.drawCircle(tx + th * 0.48f, r.centerY(), th * 0.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            c.drawCircle(tx + th * 0.46f, r.centerY(), th * 0.22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 235).toInt(), tr, tg, tbCol)
             })
-            val lx = tx + th * 0.88f
-            c.drawText("TROPHY · ${tb.trophy.tier.label}", lx, ty + th * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val lx = tx + th * 0.84f
+            val maxTxtW = (r.right - 16f) - lx
+            drawFitText(c, "TROPHY · ${tb.trophy.tier.label}", lx, ty + th * 0.34f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 240).toInt(), tr, tg, tbCol)
-                typeface = monoType; textSize = th * 0.18f; letterSpacing = 0.14f
+                typeface = monoType; textSize = th * 0.165f; letterSpacing = 0.10f
             })
-            c.drawText(tb.trophy.title.uppercase(), lx, ty + th * 0.62f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, tb.trophy.title.uppercase(), lx, ty + th * 0.61f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((alpha * 245).toInt(), 240, 246, 250)
-                typeface = monoType; textSize = th * 0.24f; letterSpacing = 0.06f
+                typeface = monoType; textSize = th * 0.21f; letterSpacing = 0.05f
             })
-            c.drawText(tb.trophy.description, lx, ty + th * 0.85f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb((alpha * 200).toInt(), 178, 198, 210)
-                textSize = th * 0.16f
+            drawFitText(c, tb.trophy.description, lx, ty + th * 0.84f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((alpha * 204).toInt(), 178, 198, 210)
+                textSize = th * 0.145f
             })
         }
     }
@@ -150,21 +160,20 @@ class ProgressionOverlay(private val monoType: Typeface) {
         page: Int,
         selectedIdxInPage: Int
     ) {
-        c.drawColor(Color.argb(232, 6, 10, 14))
+        c.drawColor(Color.argb(236, 6, 10, 14))
         val pad = min(w, h) * 0.042f
 
-        // Header
-        c.drawText("SPECIMEN REGISTRY", pad, h * 0.088f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(228, 240, 246); typeface = monoType; textSize = h * 0.048f; letterSpacing = 0.18f
+        drawFitText(c, "SPECIMEN REGISTRY", pad, h * 0.088f, w - pad * 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(228, 240, 246); typeface = monoType; textSize = h * 0.046f; letterSpacing = 0.16f
         })
         val summary = "RESCUED ${prog.rescuedCount} / ${SpecimenCatalog.TOTAL_SPECIMENS}   ·   REMAINING ${prog.remainingCount}   ·   ENCOUNTERED ${prog.encounteredCount}"
-        c.drawText(summary, pad, h * 0.132f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(104, 224, 226); typeface = monoType; textSize = h * 0.021f; letterSpacing = 0.10f
+        drawFitText(c, summary, pad, h * 0.130f, w - pad * 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(104, 224, 226); typeface = monoType; textSize = h * 0.020f; letterSpacing = 0.08f
         })
 
-        // Left: 2x5 Specimen Grid for current page (10 specimens per page, 5 pages = 50!)
-        val gridTop = h * 0.168f
-        val gridBottom = h * 0.825f
+        // Left: 2x5 Specimen Grid
+        val gridTop = h * 0.165f
+        val gridBottom = h * 0.830f
         val gridLeft = pad
         val gridRight = w * 0.56f
         val cols = 2; val rows = 5
@@ -220,19 +229,22 @@ class ProgressionOverlay(private val monoType: Typeface) {
             }
             val displayName = if (rescued || encountered) spec.codename else if (spec.isSecret) "??? [ANOMALY]" else "CLASSIFIED"
 
-            c.drawText(spec.id, l + 14f, t + cellH * 0.36f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = statusColor; typeface = monoType; textSize = cellH * 0.24f; letterSpacing = 0.08f
+            val cellPad = 14f
+            val innerW = cellW - cellPad * 2f
+            drawFitText(c, spec.id, l + cellPad, t + cellH * 0.37f, innerW * 0.38f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = statusColor; typeface = monoType; textSize = cellH * 0.22f; letterSpacing = 0.06f
             })
-            c.drawText(displayName, l + 14f, t + cellH * 0.66f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, statusLabel, rect.right - cellPad, t + cellH * 0.37f, innerW * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = statusColor; textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = cellH * 0.165f
+            })
+            val nameMaxW = if (spec.isSecret) innerW * 0.68f else innerW
+            drawFitText(c, displayName, l + cellPad, t + cellH * 0.72f, nameMaxW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (rescued || encountered) Color.rgb(232, 240, 246) else Color.rgb(128, 142, 154)
-                textSize = cellH * 0.22f
-            })
-            c.drawText(statusLabel, rect.right - 12f, t + cellH * 0.36f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = statusColor; textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = cellH * 0.175f
+                textSize = cellH * 0.205f
             })
             if (spec.isSecret) {
-                c.drawText("ANOMALY", rect.right - 12f, t + cellH * 0.80f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(190, 232, 168, 255); textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = cellH * 0.155f
+                drawFitText(c, "ANOMALY", rect.right - cellPad, t + cellH * 0.72f, innerW * 0.28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(195, 232, 168, 255); textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = cellH * 0.145f
                 })
             }
         }
@@ -256,9 +268,9 @@ class ProgressionOverlay(private val monoType: Typeface) {
 
         // Specimen orb silhouette inside dossier chamber
         val orbCx = dRect.centerX()
-        val orbCy = dRect.top + dRect.height() * 0.21f
-        val orbR = min(dRect.width(), dRect.height()) * 0.14f
-        c.drawCircle(orbCx, orbCy, orbR * 1.45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val orbCy = dRect.top + dRect.height() * 0.19f
+        val orbR = min(dRect.width(), dRect.height()) * 0.125f
+        c.drawCircle(orbCx, orbCy, orbR * 1.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dRescued || dEnc) Color.argb(38, dar, dag, dab) else Color.argb(24, 90, 108, 122)
         })
         c.drawCircle(orbCx, orbCy, orbR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -270,32 +282,32 @@ class ProgressionOverlay(private val monoType: Typeface) {
                 color = Color.argb(215, dar, dag, dab)
             })
         } else {
-            c.drawText("?", orbCx, orbCy + orbR * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(122, 138, 152); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = orbR * 0.95f
+            drawFitText(c, "?", orbCx, orbCy + orbR * 0.34f, orbR * 1.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(122, 138, 152); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = orbR * 0.90f
             })
         }
 
         val dx = dRect.left + 26f
         val maxTxtW = dRect.width() - 52f
         val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(236, 244, 248); typeface = monoType; textSize = h * 0.032f; letterSpacing = 0.08f
+            color = Color.rgb(236, 244, 248); typeface = monoType; textSize = h * 0.030f; letterSpacing = 0.06f
         }
         val keyP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(124, 152, 168); typeface = monoType; textSize = h * 0.017f; letterSpacing = 0.12f
+            color = Color.rgb(124, 152, 168); typeface = monoType; textSize = h * 0.016f; letterSpacing = 0.10f
         }
         val valP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(218, 232, 240); textSize = h * 0.022f
+            color = Color.rgb(218, 232, 240); textSize = h * 0.0205f
         }
-        var yCur = dRect.top + dRect.height() * 0.40f
-        c.drawText("${dSpec.id}  ·  ${if (dRescued || dEnc) dSpec.codename else "CLASSIFIED"}", dx, yCur, titleP)
+        var yCur = dRect.top + dRect.height() * 0.38f
+        drawFitText(c, "${dSpec.id}  ·  ${if (dRescued || dEnc) dSpec.codename else "CLASSIFIED"}", dx, yCur, maxTxtW, titleP)
         yCur += h * 0.044f
 
         fun field(label: String, value: String, valueColor: Int = Color.rgb(218, 232, 240)) {
-            c.drawText(label, dx, yCur, keyP)
-            yCur += h * 0.028f
-            valP.color = valueColor
-            c.drawText(value, dx, yCur, valP)
-            yCur += h * 0.044f
+            drawFitText(c, label, dx, yCur, maxTxtW, keyP)
+            yCur += h * 0.027f
+            val vp = Paint(valP).apply { color = valueColor }
+            drawFitText(c, value, dx, yCur, maxTxtW, vp)
+            yCur += h * 0.042f
         }
 
         val stTxt = when {
@@ -320,13 +332,16 @@ class ProgressionOverlay(private val monoType: Typeface) {
             dEnc -> "Chamber sighted · Not yet released"
             else -> "Not yet encountered"
         })
-        c.drawText("ARCHIVED FIELD NOTE", dx, yCur, keyP)
+        drawFitText(c, "ARCHIVED FIELD NOTE", dx, yCur, maxTxtW, keyP)
         yCur += h * 0.028f
         val loreText = if (dRescued || dEnc) dSpec.lore else "Release or inspect this containment chamber to decrypt facility field notes."
-        drawWrappedText(c, loreText, dx, yCur, maxTxtW, h * 0.029f, Paint(valP).apply {
-            color = if (dRescued || dEnc) Color.rgb(198, 218, 228) else Color.rgb(124, 138, 150)
-            textSize = h * 0.020f
-        })
+        drawWrappedText(
+            c, loreText, dx, yCur, maxTxtW, dRect.bottom - 18f, h * 0.027f,
+            Paint(valP).apply {
+                color = if (dRescued || dEnc) Color.rgb(198, 218, 228) else Color.rgb(124, 138, 150)
+                textSize = h * 0.019f
+            }
+        )
 
         // Footer Navigation
         val btnH = h * 0.072f
@@ -337,23 +352,23 @@ class ProgressionOverlay(private val monoType: Typeface) {
         regBackRect = RectF(w - pad - w * 0.18f, btnY, w - pad, btnY + btnH)
 
         drawGlassBtn(c, regPrevRect, "< PREV", active = page > 0)
-        c.drawText("PAGE ${page + 1} / 5", (regPrevRect.right + regNextRect.left) * 0.5f, regPrevRect.centerY() + h * 0.009f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(176, 206, 218); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.022f; letterSpacing = 0.12f
+        drawFitText(c, "PAGE ${page + 1} / 5", (regPrevRect.right + regNextRect.left) * 0.5f, regPrevRect.centerY() + h * 0.008f, regNextRect.left - regPrevRect.right - 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(176, 206, 218); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.022f; letterSpacing = 0.10f
         })
         drawGlassBtn(c, regNextRect, "NEXT >", active = page < 4)
         drawGlassBtn(c, regBackRect, "BACK", active = true, accent = Color.rgb(118, 218, 228))
     }
 
     fun drawStatsScreen(c: Canvas, w: Float, h: Float, prog: ProgressionManager, gj: GameJoltClient) {
-        c.drawColor(Color.argb(232, 6, 10, 14))
+        c.drawColor(Color.argb(236, 6, 10, 14))
         val pad = min(w, h) * 0.042f
 
-        c.drawText("PERSONAL STATS & TROPHIES", pad, h * 0.088f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(228, 240, 246); typeface = monoType; textSize = h * 0.045f; letterSpacing = 0.16f
+        drawFitText(c, "PERSONAL STATS & TROPHIES", pad, h * 0.088f, w * 0.54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(228, 240, 246); typeface = monoType; textSize = h * 0.044f; letterSpacing = 0.14f
         })
-        c.drawText("GAME JOLT: ${gj.statusText}", w - pad, h * 0.088f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        drawFitText(c, "GAME JOLT: ${gj.statusText}", w - pad, h * 0.088f, w * 0.38f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (gj.isAuthenticated) Color.rgb(104, 238, 194) else Color.rgb(178, 196, 208)
-            textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = h * 0.019f; letterSpacing = 0.10f
+            textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = h * 0.0185f; letterSpacing = 0.08f
         })
 
         // Top 3 Defining Pillar Scoreboard Cards!
@@ -386,17 +401,19 @@ class ProgressionOverlay(private val monoType: Typeface) {
 
         // Personal Stats Strip
         val stripY = cardsTop + cardsH + h * 0.036f
-        c.drawText(
-            "RUNS COMPLETED: ${prog.runsCompleted}    ·    BEST GHOST RUN: ${prog.bestGhostRunRooms}/8    ·    TIMES DETECTED: ${prog.totalDetections}    ·    NEUTRALIZED = DEFEATED + DISABLED + HIJACKED",
-            w * 0.5f, stripY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(154, 178, 192); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.017f; letterSpacing = 0.06f
+        drawFitText(
+            c,
+            "RUNS COMPLETED: ${prog.runsCompleted}   ·   BEST GHOST RUN: ${prog.bestGhostRunRooms}/8   ·   TIMES DETECTED: ${prog.totalDetections}   ·   NEUTRALIZED = DEFEATED + DISABLED + HIJACKED",
+            w * 0.5f, stripY, w - pad * 2f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(154, 178, 192); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.0165f; letterSpacing = 0.05f
             }
         )
 
         // Trophies Grid (7 Meaningful Milestone & Secret Trophies!)
         val tTop = stripY + h * 0.038f
-        c.drawText("MILESTONE & SECRET TROPHIES (${prog.unlockedTrophyIds.size} / ${TrophyCatalog.all.size})", pad, tTop, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(220, 234, 242); typeface = monoType; textSize = h * 0.022f; letterSpacing = 0.14f
+        drawFitText(c, "MILESTONE & SECRET TROPHIES (${prog.unlockedTrophyIds.size} / ${TrophyCatalog.all.size})", pad, tTop, w - pad * 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(220, 234, 242); typeface = monoType; textSize = h * 0.021f; letterSpacing = 0.12f
         })
 
         val gridTop = tTop + h * 0.024f
@@ -423,23 +440,24 @@ class ProgressionOverlay(private val monoType: Typeface) {
                 color = if (unlocked) Color.argb(230, ar, ag, ab) else Color.argb(85, 82, 96, 108)
                 style = Paint.Style.STROKE; strokeWidth = if (unlocked) 2.2f else 1.4f
             })
-            val bCx = l + tH * 0.50f; val bCy = rect.centerY()
-            c.drawCircle(bCx, bCy, tH * 0.25f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val bCx = l + tH * 0.48f; val bCy = rect.centerY()
+            c.drawCircle(bCx, bCy, tH * 0.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (unlocked) Color.argb(235, ar, ag, ab) else Color.argb(72, 92, 106, 118)
             })
-            val tx = l + tH * 0.92f
+            val tx = l + tH * 0.88f
+            val maxTxtW = (rect.right - 18f) - tx
             val titleTxt = if (!unlocked && tr.isSecret) "SECRET TROPHY" else tr.title.uppercase()
             val descTxt = if (!unlocked && tr.isSecret) "Discover this hidden milestone in Area 1051." else tr.description
-            c.drawText("${tr.tier.label}  ·  ${if (unlocked) "UNLOCKED" else "LOCKED"}", tx, t + tH * 0.31f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, "${tr.tier.label}  ·  ${if (unlocked) "UNLOCKED" else "LOCKED"}", tx, t + tH * 0.31f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (unlocked) Color.rgb(ar, ag, ab) else Color.rgb(120, 136, 148)
-                typeface = monoType; textSize = tH * 0.17f; letterSpacing = 0.10f
+                typeface = monoType; textSize = tH * 0.165f; letterSpacing = 0.09f
             })
-            c.drawText(titleTxt, tx, t + tH * 0.59f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            drawFitText(c, titleTxt, tx, t + tH * 0.59f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (unlocked) Color.rgb(238, 246, 250) else Color.rgb(152, 168, 180)
-                typeface = monoType; textSize = tH * 0.21f
+                typeface = monoType; textSize = tH * 0.20f
             })
-            c.drawText(descTxt, tx, t + tH * 0.84f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(162, 182, 194); textSize = tH * 0.165f
+            drawFitText(c, descTxt, tx, t + tH * 0.84f, maxTxtW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(162, 182, 194); textSize = tH * 0.158f
             })
         }
 
@@ -453,18 +471,17 @@ class ProgressionOverlay(private val monoType: Typeface) {
     }
 
     fun drawGameJoltScreen(c: Canvas, w: Float, h: Float, prog: ProgressionManager, gj: GameJoltClient) {
-        c.drawColor(Color.argb(232, 6, 10, 14))
-        val pad = min(w, h) * 0.048f
+        c.drawColor(Color.argb(236, 6, 10, 14))
 
-        c.drawText("GAME JOLT INTEGRATION", w * 0.5f, h * 0.125f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.052f; letterSpacing = 0.18f
+        drawFitText(c, "GAME JOLT INTEGRATION", w * 0.5f, h * 0.125f, w * 0.88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.050f; letterSpacing = 0.16f
         })
-        c.drawText(gj.statusText, w * 0.5f, h * 0.185f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        drawFitText(c, gj.statusText, w * 0.5f, h * 0.185f, w * 0.84f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (gj.isAuthenticated) Color.rgb(96, 240, 192) else Color.rgb(245, 178, 76)
-            textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.025f; letterSpacing = 0.14f
+            textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.024f; letterSpacing = 0.12f
         })
 
-        val boxW = min(w * 0.86f, 1120f)
+        val boxW = min(w * 0.86f, 1140f)
         val boxL = (w - boxW) * 0.5f
         val boxR = boxL + boxW
         val boxTop = h * 0.235f
@@ -478,9 +495,10 @@ class ProgressionOverlay(private val monoType: Typeface) {
 
         val lx = boxL + 36f
         val rx = boxR - 36f
+        val innerRowW = rx - lx
         val rowStep = boxH / 6.2f
-        val kP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(142, 168, 184); typeface = monoType; textSize = h * 0.019f; letterSpacing = 0.08f }
-        val vP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(228, 240, 246); textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = h * 0.019f }
+        val kP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(142, 168, 184); typeface = monoType; textSize = h * 0.0185f; letterSpacing = 0.08f }
+        val vP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(228, 240, 246); textAlign = Paint.Align.RIGHT; typeface = monoType; textSize = h * 0.0185f }
 
         val rows = listOf(
             "GAME API CONFIG" to (if (gj.isAppConfigured) "GAME ID ${gj.gameId}" else "NOT SET (ENTER IN SETUP)"),
@@ -492,8 +510,8 @@ class ProgressionOverlay(private val monoType: Typeface) {
         )
         rows.forEachIndexed { idx, (k, v) ->
             val ry = boxTop + rowStep * (idx + 0.85f)
-            c.drawText(k, lx, ry, kP)
-            c.drawText(v, rx, ry, vP)
+            drawFitText(c, k, lx, ry, innerRowW * 0.34f, kP)
+            drawFitText(c, v, rx, ry, innerRowW * 0.62f, vP)
         }
 
         val btnH = h * 0.084f
@@ -513,14 +531,14 @@ class ProgressionOverlay(private val monoType: Typeface) {
 
     fun drawChapterCompleteDebrief(c: Canvas, w: Float, h: Float, prog: ProgressionManager, gj: GameJoltClient) {
         c.drawColor(Color.rgb(4, 8, 12))
-        c.drawText("ESCAPED AREA 1051", w * 0.5f, h * 0.18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(232, 242, 248); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.068f; letterSpacing = 0.22f
+        drawFitText(c, "ESCAPED AREA 1051", w * 0.5f, h * 0.18f, w * 0.88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(232, 242, 248); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.064f; letterSpacing = 0.20f
         })
-        c.drawText("FACILITY DEBRIEF · GAME JOLT: ${gj.statusText}", w * 0.5f, h * 0.245f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(112, 214, 220); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.022f; letterSpacing = 0.16f
+        drawFitText(c, "FACILITY DEBRIEF · GAME JOLT: ${gj.statusText}", w * 0.5f, h * 0.245f, w * 0.86f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(112, 214, 220); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.022f; letterSpacing = 0.14f
         })
 
-        val pad = w * 0.08f
+        val pad = w * 0.06f
         val gap = w * 0.022f
         val cw = (w - pad * 2 - gap * 2) / 3f
         val cy = h * 0.31f
@@ -529,8 +547,8 @@ class ProgressionOverlay(private val monoType: Typeface) {
         drawPillarCard(c, RectF(pad + cw + gap, cy, pad + cw * 2 + gap, cy + ch), "ENEMIES NEUTRALIZED", "${prog.totalNeutralized}", "Def:${prog.totalDefeated}  Dis:${prog.totalDisabled}  Hij:${prog.totalHijacked}", Color.rgb(245, 166, 72))
         drawPillarCard(c, RectF(pad + (cw + gap) * 2, cy, w - pad, cy + ch), "GHOST PERFORMANCE", "${prog.runGhostRoomIds.size} / 8", "Bypassed alive: ${prog.runBypassedKeys.size}", Color.rgb(112, 204, 252))
 
-        c.drawText("TROPHIES UNLOCKED: ${prog.unlockedTrophyIds.size} / ${TrophyCatalog.all.size}", w * 0.5f, h * 0.665f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(242, 201, 76); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.025f; letterSpacing = 0.14f
+        drawFitText(c, "TROPHIES UNLOCKED: ${prog.unlockedTrophyIds.size} / ${TrophyCatalog.all.size}", w * 0.5f, h * 0.665f, w * 0.86f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(242, 201, 76); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = h * 0.024f; letterSpacing = 0.12f
         })
 
         val bh = h * 0.088f
@@ -547,14 +565,15 @@ class ProgressionOverlay(private val monoType: Typeface) {
         c.drawRoundRect(r, 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(210, ar, ag, ab); style = Paint.Style.STROKE; strokeWidth = 2.0f
         })
-        c.drawText(label, r.centerX(), r.top + r.height() * 0.26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(ar, ag, ab); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = r.height() * 0.115f; letterSpacing = 0.12f
+        val maxW = r.width() - 32f
+        drawFitText(c, label, r.centerX(), r.top + r.height() * 0.26f, maxW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(ar, ag, ab); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = r.height() * 0.112f; letterSpacing = 0.10f
         })
-        c.drawText(bigVal, r.centerX(), r.centerY() + r.height() * 0.12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(238, 246, 250); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = r.height() * 0.30f; letterSpacing = 0.06f
+        drawFitText(c, bigVal, r.centerX(), r.centerY() + r.height() * 0.12f, maxW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(238, 246, 250); textAlign = Paint.Align.CENTER; typeface = monoType; textSize = r.height() * 0.29f; letterSpacing = 0.06f
         })
-        c.drawText(sub, r.centerX(), r.bottom - r.height() * 0.16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(168, 194, 206); textAlign = Paint.Align.CENTER; textSize = r.height() * 0.098f
+        drawFitText(c, sub, r.centerX(), r.bottom - r.height() * 0.16f, maxW, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(168, 194, 206); textAlign = Paint.Align.CENTER; textSize = r.height() * 0.095f
         })
     }
 
@@ -567,26 +586,27 @@ class ProgressionOverlay(private val monoType: Typeface) {
             color = if (active) Color.argb(225, ar, ag, ab) else Color.argb(72, 86, 100, 110)
             style = Paint.Style.STROKE; strokeWidth = if (active) 2.2f else 1.4f
         })
-        c.drawText(label, r.centerX(), r.centerY() + r.height() * 0.11f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        drawFitText(c, label, r.centerX(), r.centerY() + r.height() * 0.10f, r.width() - 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (active) Color.rgb(232, 242, 248) else Color.rgb(116, 128, 138)
-            textAlign = Paint.Align.CENTER; typeface = monoType; textSize = r.height() * 0.25f; letterSpacing = 0.09f
+            textAlign = Paint.Align.CENTER; typeface = monoType; textSize = r.height() * 0.26f; letterSpacing = 0.08f
         })
     }
 
-    private fun drawWrappedText(c: Canvas, text: String, x: Float, yStart: Float, maxW: Float, lineH: Float, p: Paint) {
+    private fun drawWrappedText(c: Canvas, text: String, x: Float, yStart: Float, maxW: Float, maxBottomY: Float, lineH: Float, p: Paint) {
         val words = text.split(' ')
         var line = ""
         var y = yStart
         for (w in words) {
             val cand = if (line.isEmpty()) w else "$line $w"
             if (p.measureText(cand) > maxW && line.isNotEmpty()) {
-                c.drawText(line, x, y, p)
+                if (y > maxBottomY) return
+                drawFitText(c, line, x, y, maxW, p)
                 line = w
                 y += lineH
             } else {
                 line = cand
             }
         }
-        if (line.isNotEmpty()) c.drawText(line, x, y, p)
+        if (line.isNotEmpty() && y <= maxBottomY) drawFitText(c, line, x, y, maxW, p)
     }
 }

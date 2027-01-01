@@ -40,7 +40,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
     var camoEnergy: Float = 1f    // 0..1 limited camouflage reserve
     val isCamouflaged: Boolean get() = camoAmount >= 0.65f
     private var wasCamoHeld: Boolean = false
-    private var camoDepletedLock: Boolean = false
+    var camoDepletedLock: Boolean = false
 
     // Double-tap-to-position movement target!
     var moveTarget: Vec2? = null
@@ -115,7 +115,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             return
         }
 
-        // Adaptive Camouflage (limited energy reserve; allows slow stealth movement across illuminated zones!)
+        // Adaptive Camouflage (must fully recharge to 100% before activating again, even if holding button!)
         val canBlend = onGround && !isClimbing && !camoDepletedLock && camoEnergy > 0.02f
         val blendingActive = input.camoHeld && canBlend
         if (blendingActive) {
@@ -132,10 +132,14 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
                 camoAmount = min(camoAmount, 0.35f)
             }
         } else {
+            if (wasCamoHeld && camoEnergy < 0.999f) {
+                // Lock immediately on release too so tapping cannot bypass full recharge!
+                camoDepletedLock = true
+            }
             camoAmount = max(0f, camoAmount - dt * 4.5f)
             val rechargeRate = if (visibility < 0.25f) 0.38f else 0.26f
             camoEnergy = min(1f, camoEnergy + dt * rechargeRate)
-            if (camoDepletedLock && camoEnergy >= 0.20f) {
+            if (camoDepletedLock && camoEnergy >= 0.999f) {
                 camoDepletedLock = false
             }
         }

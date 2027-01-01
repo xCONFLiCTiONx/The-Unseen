@@ -155,10 +155,10 @@ class UnseenGLSurfaceView(
     )
     private val tracerShots = mutableListOf<TracerShot>()
 
-    private var strobeEnabled = false
     private var strobeClock = 0f
     private var strobeLevel = 0f
     private var manualStrobeTimer = 0f
+    private var hasSaveFile = false
 
     private var joyX = 0f
     private var joyY = 0f
@@ -210,14 +210,17 @@ class UnseenGLSurfaceView(
         }
     }
 
+    private fun defaultMainMenuIdx(): Int = if (hasSaveFile) 0 else 1
+
     private fun loadSettings() {
         audio.masterVolume = prefs.getFloat("vol_master", 0.92f).coerceIn(0f, 1f)
         audio.ambientVolume = prefs.getFloat("vol_ambient", 0.85f).coerceIn(0f, 1f)
         audio.sfxVolume = prefs.getFloat("vol_sfx", 0.96f).coerceIn(0f, 1f)
         brightnessOffset = prefs.getFloat("brightness_v2", 0.0f).coerceIn(-0.50f, 0.50f)
-        strobeEnabled = prefs.getBoolean("strobe_enabled", false)
+        hasSaveFile = prefs.getBoolean("has_save_v4", false)
         checkpointX = prefs.getFloat("cp_v4_x", 210f)
         checkpointY = prefs.getFloat("cp_v4_y", 540f)
+        selectedMenuIdx = defaultMainMenuIdx()
         audio.applyMusicVolume()
     }
 
@@ -227,13 +230,24 @@ class UnseenGLSurfaceView(
             .putFloat("vol_ambient", audio.ambientVolume)
             .putFloat("vol_sfx", audio.sfxVolume)
             .putFloat("brightness_v2", brightnessOffset)
-            .putBoolean("strobe_enabled", strobeEnabled)
             .apply()
+    }
+
+    private fun markHasSaveFile() {
+        if (!hasSaveFile) {
+            hasSaveFile = true
+            prefs.edit().putBoolean("has_save_v4", true).apply()
+        }
     }
 
     private fun saveCheckpoint(cx: Float, cy: Float) {
         checkpointX = cx; checkpointY = cy
-        prefs.edit().putFloat("cp_v4_x", cx).putFloat("cp_v4_y", cy).apply()
+        hasSaveFile = true
+        prefs.edit()
+            .putBoolean("has_save_v4", true)
+            .putFloat("cp_v4_x", cx)
+            .putFloat("cp_v4_y", cy)
+            .apply()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -290,7 +304,6 @@ class UnseenGLSurfaceView(
             camY = 60f
             screenMode = ScreenMode.PLAYING
             if (debugVision == "strobe") {
-                strobeEnabled = true
                 strobeLevel = 0.72f
             }
         }
@@ -443,19 +456,16 @@ class UnseenGLSurfaceView(
             strobeLevel = 0.72f
             return
         }
-        if (strobeEnabled) {
-            strobeClock = (strobeClock + dt) % 3.6f
-            val p1 = exp(-((strobeClock - 0.10f) / 0.09f).pow(2f)) * 0.65f
-            val p2 = exp(-((strobeClock - 0.34f) / 0.14f).pow(2f)) * 0.42f
-            var lvl = max(p1, p2)
-            if (manualStrobeTimer > 0f) {
-                manualStrobeTimer = max(0f, manualStrobeTimer - dt)
-                lvl = max(lvl, (manualStrobeTimer / 0.55f) * 0.75f)
-            }
-            strobeLevel = lvl
-        } else {
-            strobeLevel = 0f; manualStrobeTimer = 0f
+        // Strobe effect stays permanently enabled (setting removed per user requirement)
+        strobeClock = (strobeClock + dt) % 3.6f
+        val p1 = exp(-((strobeClock - 0.10f) / 0.09f).pow(2f)) * 0.65f
+        val p2 = exp(-((strobeClock - 0.34f) / 0.14f).pow(2f)) * 0.42f
+        var lvl = max(p1, p2)
+        if (manualStrobeTimer > 0f) {
+            manualStrobeTimer = max(0f, manualStrobeTimer - dt)
+            lvl = max(lvl, (manualStrobeTimer / 0.55f) * 0.75f)
         }
+        strobeLevel = lvl
     }
 
     private fun triggerCloseCall(ix: Float, iy: Float) {
@@ -2069,7 +2079,12 @@ class UnseenGLSurfaceView(
             }
             c.drawText("THE UNSEEN", w * 0.5f, h * 0.22f, tp)
             c.drawText("AREA 1051", w * 0.5f, h * 0.285f, sp)
-            drawMenuButtons(c, w, h, listOf("START GAME", "CONTINUE", "SETTINGS", "EXIT"), startYFrac = 0.35f, bhFrac = 0.082f, gapFrac = 0.018f)
+            drawMenuButtons(
+                c, w, h,
+                listOf("CONTINUE", "START GAME", "SETTINGS", "EXIT"),
+                startYFrac = 0.35f, bhFrac = 0.082f, gapFrac = 0.018f,
+                disabledIndices = if (hasSaveFile) emptySet() else setOf(0)
+            )
 
             // Compact bottom progression bar (Registry, Stats/Trophies, Game Jolt)
             val pillW = min(w * 0.24f, 290f)
@@ -2465,11 +2480,16 @@ class UnseenGLSurfaceView(
             drawCircleActionBtn(c, jumpCx, jumpCy, jumpR, "JUMP", pressed = jumpHeld, active = false, iconType = 0)
             drawCircleActionBtn(c, duckCx, duckCy, duckR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1)
             drawCircleActionBtn(c, runCx, runCy, runR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
-            drawCircleActionBtn(c, camoCx, camoCy, camoR, if (player.isCamouflaged) "BLENDED" else "BLEND", pressed = camoHeld, active = player.camoAmount > 0.2f, iconType = 4)
-            // Adaptive Camouflage energy arc around BLEND button!
-            if (player.camoEnergy < 0.995f || player.camoAmount > 0.05f) {
+            val camoLbl = when {
+                player.isCamouflaged -> "BLENDED"
+                player.camoDepletedLock -> "CHARGE"
+                else -> "BLEND"
+            }
+            drawCircleActionBtn(c, camoCx, camoCy, camoR, camoLbl, pressed = camoHeld && !player.camoDepletedLock, active = player.camoAmount > 0.2f, iconType = 4)
+            // Adaptive Camouflage energy arc around BLEND button (amber while locked waiting for 100% recharge!)
+            if (player.camoEnergy < 0.999f || player.camoAmount > 0.05f || player.camoDepletedLock) {
                 val rr = camoR + 4.5f
-                val arcCol = if (player.camoEnergy < 0.28f) Color.argb(235, 252, 134, 62) else Color.argb(225, 100, 224, 198)
+                val arcCol = if (player.camoDepletedLock || player.camoEnergy < 0.28f) Color.argb(235, 252, 134, 62) else Color.argb(225, 100, 224, 198)
                 c.drawArc(RectF(camoCx - rr, camoCy - rr, camoCx + rr, camoCy + rr), -90f, player.camoEnergy.coerceIn(0f, 1f) * 360f, false,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { color = arcCol; style = Paint.Style.STROKE; strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND })
             }
@@ -2739,29 +2759,50 @@ class UnseenGLSurfaceView(
             color = if (active) Color.argb(240, min(255, ar + 50), min(255, ag + 40), min(255, ab + 40)) else Color.argb(195, 212, 224, 232)
             textAlign = Paint.Align.CENTER; textSize = if (iconType == -1) r * 0.62f else r * 0.25f; letterSpacing = 0.08f
         }
+        if (iconType != -1) {
+            val maxLblW = r * 1.62f
+            val lw = txtP.measureText(label)
+            if (lw > maxLblW && lw > 1f) txtP.textSize *= (maxLblW / lw)
+        }
         val ty = if (iconType == -1) cy + txtP.textSize * 0.35f else cy + r * 0.44f
         c.drawText(label, cx, ty, txtP)
     }
 
     private fun drawMenuButtons(
         c: Canvas, w: Float, h: Float, labels: List<String>,
-        startYFrac: Float = 0.42f, bhFrac: Float = 0.090f, gapFrac: Float = 0.022f
+        startYFrac: Float = 0.42f, bhFrac: Float = 0.090f, gapFrac: Float = 0.022f,
+        disabledIndices: Set<Int> = emptySet()
     ) {
         val bw = min(w * 0.36f, 440f); val bh = h * bhFrac; val gap = h * gapFrac
         val pf = Paint(Paint.ANTI_ALIAS_FLAG)
         val ps = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        val pt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(226, 236, 242); textAlign = Paint.Align.CENTER; textSize = bh * 0.34f; letterSpacing = 0.16f
+        val basePt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(226, 236, 242); textAlign = Paint.Align.CENTER; textSize = bh * 0.33f; letterSpacing = 0.14f
         }
         labels.forEachIndexed { i, lbl ->
             val top = h * startYFrac + i * (bh + gap)
             val r = RectF(w * 0.5f - bw * 0.5f, top, w * 0.5f + bw * 0.5f, top + bh)
-            val sel = (i == selectedMenuIdx)
-            pf.color = if (sel) Color.argb(190, 26, 46, 54) else Color.argb(150, 10, 16, 22)
-            ps.color = if (sel) Color.argb(225, 118, 212, 218) else Color.argb(110, 88, 108, 118)
+            val disabled = i in disabledIndices
+            val sel = !disabled && (i == selectedMenuIdx)
+            pf.color = when {
+                disabled -> Color.argb(95, 10, 14, 18)
+                sel -> Color.argb(190, 26, 46, 54)
+                else -> Color.argb(150, 10, 16, 22)
+            }
+            ps.color = when {
+                disabled -> Color.argb(58, 86, 98, 108)
+                sel -> Color.argb(225, 118, 212, 218)
+                else -> Color.argb(110, 88, 108, 118)
+            }
             ps.strokeWidth = if (sel) 2.6f else 1.6f
             c.drawRoundRect(r, 10f, 10f, pf)
             c.drawRoundRect(r, 10f, 10f, ps)
+            val pt = Paint(basePt).apply {
+                color = if (disabled) Color.argb(105, 146, 160, 170) else Color.rgb(226, 236, 242)
+            }
+            val mw = pt.measureText(lbl)
+            val maxTxtW = r.width() - 32f
+            if (mw > maxTxtW && mw > 1f) pt.textSize *= (maxTxtW / mw)
             c.drawText(lbl, r.centerX(), r.centerY() + pt.textSize * 0.35f, pt)
         }
     }
@@ -2837,6 +2878,7 @@ class UnseenGLSurfaceView(
         audio.playSfx("unlock_chime", 0.94f)
         audio.playSfx("door_hydraulic", 0.58f, 0f, 1.32f)
         progression.rescueSpecimen(ch.specimenId)
+        markHasSaveFile()
     }
 
     private fun recordBypassedInRoom(room: RoomDef) {
@@ -2868,9 +2910,13 @@ class UnseenGLSurfaceView(
         c.drawRoundRect(r, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(205, ar, ag, ab); style = Paint.Style.STROKE; strokeWidth = 2.0f
         })
-        c.drawText(label, r.centerX(), r.centerY() + r.height() * 0.14f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = stencilType; textSize = r.height() * 0.30f; letterSpacing = 0.10f
-        })
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(228, 240, 246); textAlign = Paint.Align.CENTER; typeface = stencilType; textSize = r.height() * 0.27f; letterSpacing = 0.08f
+        }
+        val mw = tp.measureText(label)
+        val maxTxtW = r.width() - 28f
+        if (mw > maxTxtW && mw > 1f) tp.textSize *= (maxTxtW / mw)
+        c.drawText(label, r.centerX(), r.centerY() + tp.textSize * 0.35f, tp)
     }
 
     private fun showGameJoltConfigDialog() {
@@ -2975,6 +3021,7 @@ class UnseenGLSurfaceView(
     }
 
     private fun continueGame() {
+        if (!hasSaveFile) return
         audio.stopDogSounds()
         level.rebuild()
         syncChambersWithProgression()
@@ -3022,16 +3069,17 @@ class UnseenGLSurfaceView(
     }
 
     private fun menuItemCount(): Int = when (screenMode) {
-        ScreenMode.SETTINGS, ScreenMode.PAUSED -> 6
+        ScreenMode.SETTINGS -> 5
+        ScreenMode.PAUSED -> 6
         ScreenMode.MAIN_MENU -> 4
         else -> 1
     }
 
     private fun settingsRowRect(i: Int, w: Float, h: Float): RectF {
-        val bw = min(w * 0.58f, 780f)
-        val bh = h * 0.088f
-        val gap = h * 0.020f
-        val top = h * 0.21f + i * (bh + gap)
+        val bw = min(w * 0.58f, 820f)
+        val bh = h * 0.092f
+        val gap = h * 0.022f
+        val top = h * 0.23f + i * (bh + gap)
         return RectF(w * 0.5f - bw * 0.5f, top, w * 0.5f + bw * 0.5f, top + bh)
     }
 
@@ -3043,13 +3091,13 @@ class UnseenGLSurfaceView(
 
         val pf = Paint(Paint.ANTI_ALIAS_FLAG)
         val ps = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        val lblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(222, 234, 242); letterSpacing = 0.13f
+        val baseLblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(222, 234, 242); letterSpacing = 0.12f
         }
-        val valP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val baseValP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(122, 214, 224); textAlign = Paint.Align.RIGHT; letterSpacing = 0.08f
         }
-        val rows = listOf("MASTER VOLUME", "MUSIC VOLUME", "SFX VOLUME", "STROBE EFFECT", "BRIGHTNESS", "BACK")
+        val rows = listOf("MASTER VOLUME", "MUSIC VOLUME", "SFX VOLUME", "BRIGHTNESS", "BACK")
 
         rows.forEachIndexed { i, lbl ->
             val r = settingsRowRect(i, w, h)
@@ -3060,23 +3108,20 @@ class UnseenGLSurfaceView(
             c.drawRoundRect(r, 12f, 12f, pf)
             c.drawRoundRect(r, 12f, 12f, ps)
 
-            lblP.textSize = r.height() * 0.31f
-            valP.textSize = r.height() * 0.30f
+            val lblP = Paint(baseLblP).apply { textSize = r.height() * 0.29f }
+            val valP = Paint(baseValP).apply { textSize = r.height() * 0.28f }
 
-            if (i == 5) {
+            if (i == 4) {
                 val centerP = Paint(lblP).apply { textAlign = Paint.Align.CENTER }
                 c.drawText(lbl, r.centerX(), r.centerY() + centerP.textSize * 0.36f, centerP)
                 return@forEachIndexed
             }
 
             val padX = r.width() * 0.045f
+            val lblMaxW = r.width() * 0.36f
+            val lmw = lblP.measureText(lbl)
+            if (lmw > lblMaxW && lmw > 1f) lblP.textSize *= (lblMaxW / lmw)
             c.drawText(lbl, r.left + padX, r.centerY() + lblP.textSize * 0.36f, lblP)
-
-            if (i == 3) {
-                valP.color = if (strobeEnabled) Color.rgb(112, 228, 198) else Color.rgb(168, 184, 196)
-                c.drawText(if (strobeEnabled) "ON" else "OFF", r.right - padX, r.centerY() + valP.textSize * 0.36f, valP)
-                return@forEachIndexed
-            }
 
             val frac = when (i) {
                 0 -> audio.masterVolume
@@ -3134,7 +3179,7 @@ class UnseenGLSurfaceView(
                     audio.playSfx("switch_throw", 0.70f)
                 }
             }
-            4 -> brightnessOffset = (-0.50f + f * 1.00f).coerceIn(-0.50f, 0.50f)
+            3 -> brightnessOffset = (-0.50f + f * 1.00f).coerceIn(-0.50f, 0.50f)
         }
         saveSettings()
     }
@@ -3144,8 +3189,7 @@ class UnseenGLSurfaceView(
             0 -> applySettingsSlider(0, ((audio.masterVolume * 20).roundToInt() + dir) / 20f, false)
             1 -> applySettingsSlider(1, ((audio.ambientVolume * 20).roundToInt() + dir) / 20f, false)
             2 -> applySettingsSlider(2, ((audio.sfxVolume * 20).roundToInt() + dir) / 20f, true)
-            3 -> { strobeEnabled = !strobeEnabled; saveSettings() }
-            4 -> { brightnessOffset = (brightnessOffset + dir * 0.05f).coerceIn(-0.50f, 0.50f); saveSettings() }
+            3 -> { brightnessOffset = (brightnessOffset + dir * 0.05f).coerceIn(-0.50f, 0.50f); saveSettings() }
         }
     }
 
@@ -3156,11 +3200,11 @@ class UnseenGLSurfaceView(
                 when (action) {
                     MotionEvent.ACTION_DOWN -> {
                         settingsDragRow = -1
-                        for (i in 0 until 6) {
+                        for (i in 0 until 5) {
                             val r = settingsRowRect(i, w, h)
                             if (r.contains(x, y)) {
                                 selectedMenuIdx = i
-                                if (i in setOf(0, 1, 2, 4)) {
+                                if (i in 0..3) {
                                     settingsDragRow = i
                                     val tL = r.left + r.width() * 0.44f
                                     val tR = r.right - r.width() * 0.19f
@@ -3316,7 +3360,7 @@ class UnseenGLSurfaceView(
                         screenMode = ScreenMode.REGISTRY
                     }
                     progOverlay.completeMenuRect.contains(x, y) -> {
-                        selectedMenuIdx = 0
+                        selectedMenuIdx = defaultMainMenuIdx()
                         screenMode = ScreenMode.MAIN_MENU
                     }
                 }
@@ -3386,7 +3430,8 @@ class UnseenGLSurfaceView(
     private fun activateMenuItem(idx: Int) {
         when (screenMode) {
             ScreenMode.MAIN_MENU -> when (idx) {
-                0 -> startNewGame(); 1 -> continueGame()
+                0 -> if (hasSaveFile) continueGame()
+                1 -> startNewGame()
                 2 -> { prevMenuMode = ScreenMode.MAIN_MENU; selectedMenuIdx = 0; screenMode = ScreenMode.SETTINGS }
                 3 -> onExitApp()
             }
@@ -3396,19 +3441,31 @@ class UnseenGLSurfaceView(
                 2 -> { prevStatsMode = ScreenMode.PAUSED; screenMode = ScreenMode.STATS }
                 3 -> restartAtCheckpoint()
                 4 -> { prevMenuMode = ScreenMode.PAUSED; selectedMenuIdx = 0; screenMode = ScreenMode.SETTINGS }
-                5 -> { selectedMenuIdx = 0; screenMode = ScreenMode.MAIN_MENU }
+                5 -> { selectedMenuIdx = defaultMainMenuIdx(); screenMode = ScreenMode.MAIN_MENU }
             }
             ScreenMode.SETTINGS -> when (idx) {
                 0 -> applySettingsSlider(0, if (audio.masterVolume >= 0.99f) 0f else audio.masterVolume + 0.10f, false)
                 1 -> applySettingsSlider(1, if (audio.ambientVolume >= 0.99f) 0f else audio.ambientVolume + 0.10f, false)
                 2 -> applySettingsSlider(2, if (audio.sfxVolume >= 0.99f) 0f else audio.sfxVolume + 0.10f, true)
-                3 -> { strobeEnabled = !strobeEnabled; saveSettings() }
-                4 -> { brightnessOffset = if (brightnessOffset >= 0.499f) -0.50f else (brightnessOffset + 0.10f).coerceAtMost(0.50f); saveSettings() }
-                5 -> { selectedMenuIdx = 0; settingsDragRow = -1; screenMode = prevMenuMode }
+                3 -> { brightnessOffset = if (brightnessOffset >= 0.499f) -0.50f else (brightnessOffset + 0.10f).coerceAtMost(0.50f); saveSettings() }
+                4 -> {
+                    selectedMenuIdx = if (prevMenuMode == ScreenMode.MAIN_MENU) defaultMainMenuIdx() else 0
+                    settingsDragRow = -1
+                    screenMode = prevMenuMode
+                }
             }
-            ScreenMode.CHAPTER_COMPLETE -> { selectedMenuIdx = 0; screenMode = ScreenMode.MAIN_MENU }
+            ScreenMode.CHAPTER_COMPLETE -> { selectedMenuIdx = defaultMainMenuIdx(); screenMode = ScreenMode.MAIN_MENU }
             else -> {}
         }
+    }
+
+    private fun moveMenuSelection(delta: Int) {
+        val count = menuItemCount()
+        var next = (selectedMenuIdx + delta + count) % count
+        if (screenMode == ScreenMode.MAIN_MENU && !hasSaveFile && next == 0) {
+            next = (next + delta + count) % count
+        }
+        selectedMenuIdx = next
     }
 
     fun handleGenericMotion(event: MotionEvent): Boolean {
@@ -3433,7 +3490,7 @@ class UnseenGLSurfaceView(
                 val count = menuItemCount()
                 val navY = if (abs(hatY) > 0.5f) hatY else joyY
                 val dir = when { navY > 0.55f -> 1; navY < -0.55f -> -1; else -> 0 }
-                if (dir != 0 && dir != menuNavDirPrev) selectedMenuIdx = (selectedMenuIdx + dir + count) % count
+                if (dir != 0 && dir != menuNavDirPrev) moveMenuSelection(dir)
                 menuNavDirPrev = dir
                 if (screenMode == ScreenMode.SETTINGS) {
                     val navX = if (abs(hatX) > 0.5f) hatX else joyX
@@ -3470,11 +3527,11 @@ class UnseenGLSurfaceView(
                     when (code) {
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> {
                             if (screenMode == ScreenMode.REGISTRY) regSelectedIdx = (regSelectedIdx + 8) % 10
-                            else selectedMenuIdx = (selectedMenuIdx + count - 1) % count
+                            else moveMenuSelection(-1)
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> {
                             if (screenMode == ScreenMode.REGISTRY) regSelectedIdx = (regSelectedIdx + 2) % 10
-                            else selectedMenuIdx = (selectedMenuIdx + 1) % count
+                            else moveMenuSelection(1)
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
                             if (screenMode == ScreenMode.SETTINGS) stepSettingRow(selectedMenuIdx, -1)
@@ -3487,7 +3544,11 @@ class UnseenGLSurfaceView(
                         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE -> activateMenuItem(selectedMenuIdx)
                         KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ESCAPE -> {
                             when (screenMode) {
-                                ScreenMode.SETTINGS -> { selectedMenuIdx = 0; settingsDragRow = -1; screenMode = prevMenuMode }
+                                ScreenMode.SETTINGS -> {
+                                    selectedMenuIdx = if (prevMenuMode == ScreenMode.MAIN_MENU) defaultMainMenuIdx() else 0
+                                    settingsDragRow = -1
+                                    screenMode = prevMenuMode
+                                }
                                 ScreenMode.REGISTRY -> screenMode = prevRegMode
                                 ScreenMode.STATS -> screenMode = prevStatsMode
                                 ScreenMode.GAMEJOLT -> screenMode = prevGjMode

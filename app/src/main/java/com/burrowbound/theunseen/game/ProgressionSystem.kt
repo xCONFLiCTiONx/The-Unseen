@@ -260,15 +260,40 @@ class ProgressionManager(context: Context) {
             .apply()
     }
 
-    fun startNewRun() {
-        runId += 1
+    fun resetAllForNewGame() {
+        encounteredIds.clear()
+        rescuedIds.clear()
+        reEncounteredIds.clear()
+        unlockedTrophyIds.clear()
+        pendingTrophySyncIds.clear()
+        ghostRoomIds.clear()
+        clearedRoomIds.clear()
+
+        runId = 1
         runNeutralizedKeys.clear()
         runBypassedKeys.clear()
         runGhostRoomIds.clear()
         runDetectedRooms.clear()
         runHijackedVolt = false
         currentRoomId = "room_1"
+
+        totalDefeated = 0
+        totalDisabled = 0
+        totalHijacked = 0
+        totalBypassed = 0
+        totalDetections = 0
+        bestGhostRunRooms = 0
+        runsCompleted = 0
+
+        registryBannerQueue.clear()
+        trophyBannerQueue.clear()
+        activeRegistryBanner = null
+        activeTrophyBanner = null
         save()
+    }
+
+    fun startNewRun() {
+        resetAllForNewGame()
     }
 
     fun updateBanners(dt: Float) {
