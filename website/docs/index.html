@@ -118,11 +118,11 @@
 # Build Debug APK targeting a specific ADB device
 .\.build.ps1 -Debug -Install -Launch -Device &lt;serial&gt;
 
-# Validate &amp; preview this website locally (http://localhost:8089)
-.\.build-web.ps1 -Serve
+# Preview this website locally (http://localhost:8089)
+python -m http.server 8089 --directory website
 
-# Deploy website/ to Cloudflare Pages
-.\.build-web.ps1 -Deploy</code></pre>
+# Deploy website/ via Wrangler
+wrangler deploy</code></pre>
         </section>
 
         <section class="doc-section" id="credits">
