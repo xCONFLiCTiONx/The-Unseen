@@ -49,10 +49,12 @@ class AudioEngine(private val context: Context) {
 
     private var audioThread: Thread? = null
     private var track: AudioTrack? = null
-    private var musicPlayer: MediaPlayer? = null
+    @Volatile private var musicPlayer: MediaPlayer? = null
     private var playlist: MutableList<String> = mutableListOf()
     private var playlistIndex: Int = 0
     private val rng = Random(1051)
+
+    private fun safeUnit(v: Float, fallback: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else fallback
 
     // Real CC0 recorded canine vocalizations loaded into low-latency SoundPool!
     private var soundPool: SoundPool? = null
@@ -148,7 +150,7 @@ class AudioEngine(private val context: Context) {
         if (paused || !dogSfxLoaded || soundId == 0) return
         val sp = soundPool ?: return
         val effectiveScale = clipBaseScale * volumeScale
-        val vol = (gain * effectiveScale * sfxVolume * masterVolume).coerceIn(0f, 1.0f)
+        val vol = (gain * effectiveScale * safeUnit(sfxVolume, 0.96f) * safeUnit(masterVolume, 0.92f)).coerceIn(0f, 1.0f)
         if (vol <= 0.001f) return
         val clampedPan = pan.coerceIn(-1f, 1f)
         val left = (vol * (1f - clampedPan.coerceAtLeast(0f) * 0.55f)).coerceIn(0f, 1f)
@@ -225,7 +227,7 @@ class AudioEngine(private val context: Context) {
         val clampedPan = pan.coerceIn(-1f, 1f)
         val leftFactor = 1f - clampedPan.coerceAtLeast(0f) * 0.55f
         val rightFactor = 1f + clampedPan.coerceAtMost(0f) * 0.55f
-        val sfxMaster = sfxVolume * masterVolume
+        val sfxMaster = safeUnit(sfxVolume, 0.96f) * safeUnit(masterVolume, 0.92f)
         synchronized(activeDogStreams) {
             if (activeDogStreams.isEmpty()) return
             val it = activeDogStreams.iterator()
@@ -288,13 +290,18 @@ class AudioEngine(private val context: Context) {
 
     fun applyMusicVolume() {
         try {
+            val mp = musicPlayer ?: return
             val duck = if (silenceTimer > 0f) 0.12f else 1f
-            val v = (masterVolume * ambientVolume * duck).coerceIn(0f, 1f)
+            val m = safeUnit(masterVolume, 0.92f)
+            val a = safeUnit(ambientVolume, 0.85f)
+            val v = (m * a * duck).coerceIn(0f, 1f)
             if (abs(v - lastAppliedMusicVol) >= 0.004f) {
+                mp.setVolume(v, v)
                 lastAppliedMusicVol = v
-                musicPlayer?.setVolume(v, v)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            lastAppliedMusicVol = -1f
+        }
     }
 
     private fun requestGameAudioFocus() {
@@ -333,9 +340,13 @@ class AudioEngine(private val context: Context) {
             val trackName = playlist[playlistIndex % playlist.size]
             playlistIndex = (playlistIndex + 1) % playlist.size
 
-            musicPlayer?.release()
+            val old = musicPlayer
+            musicPlayer = null
+            lastAppliedMusicVol = -1f
+            try { old?.release() } catch (_: Exception) {}
+
             val afd = context.assets.openFd("audio/$trackName")
-            musicPlayer = MediaPlayer().apply {
+            val newPlayer = MediaPlayer().apply {
                 setAudioAttributes(gameMusicAttrs)
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                 afd.close()
@@ -349,12 +360,23 @@ class AudioEngine(private val context: Context) {
                     true
                 }
                 prepare()
-                val v = (masterVolume * ambientVolume).coerceIn(0f, 1f)
-                lastAppliedMusicVol = v
-                setVolume(v, v)
-                start()
             }
-            Log.i("TheUnseenAudio", "Playing track: $trackName")
+            val duck = if (silenceTimer > 0f) 0.12f else 1f
+            val m = safeUnit(masterVolume, 0.92f)
+            val a = safeUnit(ambientVolume, 0.85f)
+            val s = safeUnit(sfxVolume, 0.96f)
+            val v = (m * a * duck).coerceIn(0f, 1f)
+            newPlayer.setVolume(v, v)
+            musicPlayer = newPlayer
+            lastAppliedMusicVol = v
+            if (running && !paused) {
+                newPlayer.start()
+            }
+            if (v <= 0.001f) {
+                Log.w("TheUnseenAudio", "Music track muted by app volume settings: $trackName (master=$m, ambient=$a, sfx=$s)")
+            } else {
+                Log.i("TheUnseenAudio", "Playing track: $trackName (vol=${"%.2f".format(v)}, master=${"%.2f".format(m)}, ambient=${"%.2f".format(a)}, sfx=${"%.2f".format(s)})")
+            }
         } catch (e: Exception) {
             Log.e("TheUnseenAudio", "playNextTrack failed: ${e.message}", e)
             musicPlayer = null
@@ -374,23 +396,29 @@ class AudioEngine(private val context: Context) {
         }
         requestGameAudioFocus()
         try { soundPool?.autoResume() } catch (_: Exception) {}
+        val startingFresh = !running
+        running = true
         try {
             val mp = musicPlayer
             if (mp == null) {
                 playNextTrack()
             } else if (!mp.isPlaying) {
+                lastAppliedMusicVol = -1f
                 applyMusicVolume()
                 mp.start()
+            } else {
+                lastAppliedMusicVol = -1f
+                applyMusicVolume()
             }
         } catch (e: Exception) {
             Log.w("TheUnseenAudio", "Restarting music track after error: ${e.message}")
             playNextTrack()
         }
-        if (running) {
+        if (!startingFresh) {
             try { track?.play() } catch (_: Exception) {}
             return
         }
-        running = true
+        Log.i("TheUnseenAudio", "AudioEngine started (master=${"%.2f".format(safeUnit(masterVolume, 0.92f))}, ambient=${"%.2f".format(safeUnit(ambientVolume, 0.85f))}, sfx=${"%.2f".format(safeUnit(sfxVolume, 0.96f))})")
         audioThread = Thread({ runAudioLoop() }, "BurrowboundAlienAudio").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
@@ -413,11 +441,13 @@ class AudioEngine(private val context: Context) {
         silenceTimer = max(silenceTimer, durationSec)
     }
 
+    @Synchronized
     fun pauseAll() {
         if (!paused) {
             pausedAtNs = System.nanoTime()
         }
         paused = true
+        lastAppliedMusicVol = -1f
         try { soundPool?.autoPause() } catch (_: Exception) {}
         try { track?.pause() } catch (_: Exception) {}
         try { musicPlayer?.pause() } catch (_: Exception) {}
@@ -502,7 +532,8 @@ class AudioEngine(private val context: Context) {
                 .setBufferSizeInBytes(bufferBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("TheUnseenAudio", "AudioTrack creation failed: ${e.message}", e)
             running = false
             return
         }
@@ -510,7 +541,10 @@ class AudioEngine(private val context: Context) {
         track = audioTrack
         try {
             audioTrack.play()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("TheUnseenAudio", "AudioTrack play() failed: ${e.message}", e)
+            try { audioTrack.release() } catch (_: Exception) {}
+            track = null
             running = false
             return
         }
@@ -621,9 +655,9 @@ class AudioEngine(private val context: Context) {
                 }
             }
 
-            val mVol = masterVolume.coerceIn(0f, 1f)
-            val aVol = ambientVolume.coerceIn(0f, 1f)
-            val sVol = sfxVolume.coerceIn(0f, 1f)
+            val mVol = safeUnit(masterVolume, 0.92f)
+            val aVol = safeUnit(ambientVolume, 0.85f)
+            val sVol = safeUnit(sfxVolume, 0.96f)
             val duckTarget = if (silenceTimer > 0f) 0.12f else 1.0f
 
             for (i in 0 until framesPerChunk) {

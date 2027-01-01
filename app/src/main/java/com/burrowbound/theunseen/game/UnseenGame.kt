@@ -3,6 +3,7 @@ package com.burrowbound.theunseen.game
 import android.content.Context
 import android.graphics.*
 import android.opengl.GLSurfaceView
+import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.burrowbound.theunseen.engine.*
@@ -245,16 +246,20 @@ class UnseenGLSurfaceView(
 
     private fun defaultMainMenuIdx(): Int = if (hasSaveFile) 0 else 1
 
+    private fun safeUnit(v: Float, fallback: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else fallback
+
     private fun loadSettings() {
-        audio.masterVolume = prefs.getFloat("vol_master", 0.92f).coerceIn(0f, 1f)
-        audio.ambientVolume = prefs.getFloat("vol_ambient", 0.85f).coerceIn(0f, 1f)
-        audio.sfxVolume = prefs.getFloat("vol_sfx", 0.96f).coerceIn(0f, 1f)
-        brightnessOffset = prefs.getFloat("brightness_v2", 0.0f).coerceIn(-0.50f, 0.50f)
+        audio.masterVolume = safeUnit(prefs.getFloat("vol_master", 0.92f), 0.92f)
+        audio.ambientVolume = safeUnit(prefs.getFloat("vol_ambient", 0.85f), 0.85f)
+        audio.sfxVolume = safeUnit(prefs.getFloat("vol_sfx", 0.96f), 0.96f)
+        val rawBrightness = prefs.getFloat("brightness_v2", 0.0f)
+        brightnessOffset = if (rawBrightness.isFinite()) rawBrightness.coerceIn(-0.50f, 0.50f) else 0.0f
         hasSaveFile = prefs.getBoolean("has_save_v4", false)
         checkpointX = prefs.getFloat("cp_v4_x", 210f)
         checkpointY = prefs.getFloat("cp_v4_y", 540f)
         selectedMenuIdx = defaultMainMenuIdx()
         audio.applyMusicVolume()
+        Log.i("TheUnseenAudio", "Loaded settings: master=${audio.masterVolume}, ambient=${audio.ambientVolume}, sfx=${audio.sfxVolume}")
     }
 
     private fun saveSettings() {
@@ -3720,6 +3725,7 @@ class UnseenGLSurfaceView(
     }
 
     private fun applySettingsSlider(row: Int, frac: Float, pingSfx: Boolean) {
+        if (!frac.isFinite()) return
         val f = frac.coerceIn(0f, 1f)
         when (row) {
             0 -> { audio.masterVolume = f; audio.applyMusicVolume() }
@@ -3758,10 +3764,14 @@ class UnseenGLSurfaceView(
                             if (r.contains(x, y)) {
                                 selectedMenuIdx = i
                                 if (i in 0..3) {
-                                    settingsDragRow = i
                                     val tL = r.left + r.width() * 0.44f
                                     val tR = r.right - r.width() * 0.19f
-                                    applySettingsSlider(i, (x - tL) / max(1f, tR - tL), true)
+                                    val knobR = max(11f, r.height() * 0.20f)
+                                    // Only drag/set when touching the slider track region so tapping the label or value never mutes to 0% or slams to 100%.
+                                    if (x >= tL - knobR * 1.4f && x <= tR + knobR * 1.4f) {
+                                        settingsDragRow = i
+                                        applySettingsSlider(i, (x - tL) / max(1f, tR - tL), true)
+                                    }
                                 } else {
                                     activateMenuItem(i)
                                 }
@@ -4045,9 +4055,9 @@ class UnseenGLSurfaceView(
                 5 -> { selectedMenuIdx = defaultMainMenuIdx(); screenMode = ScreenMode.MAIN_MENU }
             }
             ScreenMode.SETTINGS -> when (idx) {
-                0 -> applySettingsSlider(0, if (audio.masterVolume >= 0.99f) 0f else audio.masterVolume + 0.10f, false)
-                1 -> applySettingsSlider(1, if (audio.ambientVolume >= 0.99f) 0f else audio.ambientVolume + 0.10f, false)
-                2 -> applySettingsSlider(2, if (audio.sfxVolume >= 0.99f) 0f else audio.sfxVolume + 0.10f, true)
+                0 -> applySettingsSlider(0, if (audio.masterVolume >= 0.99f) 0.10f else audio.masterVolume + 0.10f, false)
+                1 -> applySettingsSlider(1, if (audio.ambientVolume >= 0.99f) 0.10f else audio.ambientVolume + 0.10f, false)
+                2 -> applySettingsSlider(2, if (audio.sfxVolume >= 0.99f) 0.10f else audio.sfxVolume + 0.10f, true)
                 3 -> { brightnessOffset = if (brightnessOffset >= 0.499f) -0.50f else (brightnessOffset + 0.10f).coerceAtMost(0.50f); saveSettings() }
                 4 -> {
                     selectedMenuIdx = if (prevMenuMode == ScreenMode.MAIN_MENU) defaultMainMenuIdx() else 0
