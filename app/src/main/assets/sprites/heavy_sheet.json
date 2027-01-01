@@ -1,0 +1,50 @@
+{
+  "frameWidth": 288,
+  "frameHeight": 384,
+  "cols": 8,
+  "rows": 4,
+  "emissive": "sprites/heavy_emissive.png",
+  "clips": {
+    "idle_scan": {
+      "start": 0,
+      "count": 6,
+      "fps": 6,
+      "loop": true,
+      "footFrames": []
+    },
+    "patrol_walk": {
+      "start": 6,
+      "count": 8,
+      "fps": 8,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "suspicious": {
+      "start": 14,
+      "count": 6,
+      "fps": 7,
+      "loop": true,
+      "footFrames": []
+    },
+    "alert_march": {
+      "start": 20,
+      "count": 8,
+      "fps": 11,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "arc_fire": {
+      "start": 28,
+      "count": 4,
+      "fps": 8,
+      "loop": false,
+      "footFrames": []
+    }
+  }
+}

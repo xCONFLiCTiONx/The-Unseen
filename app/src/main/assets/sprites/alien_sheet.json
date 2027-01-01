@@ -1,0 +1,107 @@
+{
+  "frameWidth": 256,
+  "frameHeight": 256,
+  "cols": 8,
+  "rows": 8,
+  "emissive": "sprites/alien_emissive.png",
+  "clips": {
+    "idle": {
+      "start": 0,
+      "count": 6,
+      "fps": 8,
+      "loop": true,
+      "footFrames": []
+    },
+    "walk": {
+      "start": 6,
+      "count": 8,
+      "fps": 12,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "run": {
+      "start": 14,
+      "count": 8,
+      "fps": 16,
+      "loop": true,
+      "footFrames": [
+        1,
+        5
+      ]
+    },
+    "crouch_idle": {
+      "start": 22,
+      "count": 4,
+      "fps": 6,
+      "loop": true,
+      "footFrames": []
+    },
+    "hide": {
+      "start": 26,
+      "count": 2,
+      "fps": 4,
+      "loop": true,
+      "footFrames": []
+    },
+    "crawl": {
+      "start": 28,
+      "count": 8,
+      "fps": 12,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "jump": {
+      "start": 36,
+      "count": 4,
+      "fps": 12,
+      "loop": false,
+      "footFrames": []
+    },
+    "fall_land": {
+      "start": 40,
+      "count": 4,
+      "fps": 12,
+      "loop": false,
+      "footFrames": [
+        3
+      ]
+    },
+    "climb": {
+      "start": 44,
+      "count": 6,
+      "fps": 10,
+      "loop": true,
+      "footFrames": [
+        1,
+        4
+      ]
+    },
+    "hang": {
+      "start": 50,
+      "count": 2,
+      "fps": 4,
+      "loop": true,
+      "footFrames": []
+    },
+    "swim": {
+      "start": 52,
+      "count": 6,
+      "fps": 10,
+      "loop": true,
+      "footFrames": []
+    },
+    "captured": {
+      "start": 58,
+      "count": 6,
+      "fps": 10,
+      "loop": false,
+      "footFrames": []
+    }
+  }
+}

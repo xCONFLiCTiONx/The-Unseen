@@ -1,0 +1,52 @@
+{
+  "frameWidth": 256,
+  "frameHeight": 384,
+  "cols": 8,
+  "rows": 4,
+  "emissive": "sprites/soldier_emissive.png",
+  "flashlightOffsetX": 0.42,
+  "flashlightOffsetY": 0.54,
+  "clips": {
+    "idle_scan": {
+      "start": 0,
+      "count": 6,
+      "fps": 6,
+      "loop": true,
+      "footFrames": []
+    },
+    "patrol_walk": {
+      "start": 6,
+      "count": 8,
+      "fps": 10,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "suspicious": {
+      "start": 14,
+      "count": 6,
+      "fps": 8,
+      "loop": true,
+      "footFrames": []
+    },
+    "alert_run": {
+      "start": 20,
+      "count": 8,
+      "fps": 14,
+      "loop": true,
+      "footFrames": [
+        1,
+        5
+      ]
+    },
+    "capture": {
+      "start": 28,
+      "count": 4,
+      "fps": 8,
+      "loop": false,
+      "footFrames": []
+    }
+  }
+}

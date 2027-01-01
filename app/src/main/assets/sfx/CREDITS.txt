@@ -1,0 +1,6 @@
+CC0 Public Domain Canine Audio Sources (OpenGameArt.org):
+- dog_bark_1.wav .. dog_bark_3.wav, dog_frenzy.wav: "Dog barking mono" by Brandon Morris / HaelDB (CC0)
+- dog_bark_4.wav .. dog_bark_6.wav: "dog_barking.wav" from OpenGameArt CC0 pack (CC0)
+- dog_bark_7.wav: "Dog barking mono" by Brandon Morris / HaelDB (CC0)
+- dog_snarl.mp3: "Dog Snarl Grunt Grumble" by qubodup (CC0)
+- dog_growl.ogg: "Dog Growl" by bonebrah (CC0)

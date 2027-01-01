@@ -1,0 +1,49 @@
+# Android / Gradle / Kotlin build & cache artifacts
+.gradle/
+.kotlin/
+build/
+app/build/
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+local.properties
+gradle-app.setting
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android Studio / IntelliJ / OS / Editor
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# Signing / Keystores / Local Secrets
+*.jks
+*.keystore
+.env*
+settings.json
+*.db
+*.pow
+*.pfx
+*.key
+Backups/
+Downloads/
+Logs/
+*-Setup.exe
+bin/
+obj/
+
+# Blender backups & intermediate render frames
+*.blend1
+*.blend2
+_tmp_frames/
+__pycache__/
+*.pyc

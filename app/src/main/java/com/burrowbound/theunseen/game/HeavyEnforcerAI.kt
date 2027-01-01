@@ -1,0 +1,217 @@
+package com.burrowbound.theunseen.game
+
+import com.burrowbound.theunseen.engine.*
+import com.burrowbound.theunseen.gl.Renderer2D
+import com.burrowbound.theunseen.gl.SpriteSheetMeta
+import com.burrowbound.theunseen.gl.TexturePair
+import kotlin.math.*
+
+/**
+ * AREA 1051 — Heavy Containment Enforcer ("Aegis Juggernaut").
+ * Towering armored bio-hazard trooper with wide intense floodlight cannon,
+ * seismic footsteps, and a telegraphed high-voltage Arc-Shock beam!
+ */
+class HeavyEnforcerAI(
+    val id: String,
+    val patrolMinX: Float,
+    val patrolMaxX: Float,
+    var x: Float,
+    val y: Float,
+    initialFacing: Float,
+    sheetMeta: SpriteSheetMeta
+) {
+    var facing: Float = initialFacing
+    var state: SoldierState = SoldierState.PATROL
+    var suspicion: Float = 0f
+    var stateTimer: Float = 0f
+    var investigateX: Float = x
+    var animTime: Float = 0f
+    private var chargeTimer: Float = 0.65f
+    val animator = SpriteAnimator(sheetMeta)
+
+    val floodlight = LightSource(
+        id = "heavy_flood_$id",
+        x = x,
+        y = y - 108f,
+        angleRad = if (facing > 0f) 0.1f else Math.PI.toFloat() - 0.1f,
+        coneHalfAngleRad = 0.42f,
+        range = 460f,
+        intensity = 1.28f,
+        type = LightType.CONE_FLASHLIGHT,
+        r = 1.0f, g = 0.86f, b = 0.62f,
+        zHeight = 105f
+    )
+
+    fun hearSound(ev: SoundEvent) {
+        val d = hypot(ev.x - x, ev.y - y)
+        if (d <= ev.radius * 1.1f && state != SoldierState.ALERT) {
+            investigateX = ev.x.coerceIn(patrolMinX - 180f, patrolMaxX + 180f)
+            suspicion = min(1f, suspicion + ev.intensity * 0.55f)
+            state = SoldierState.SUSPICIOUS
+            stateTimer = 0.85f
+            facing = if (investigateX >= x) 1f else -1f
+        }
+    }
+
+    fun alertFromRadio(targetX: Float) {
+        if (state != SoldierState.ALERT) {
+            investigateX = targetX.coerceIn(patrolMinX - 200f, patrolMaxX + 200f)
+            state = SoldierState.INVESTIGATE
+            stateTimer = 6.0f
+            suspicion = max(suspicion, 0.55f)
+        }
+    }
+
+    fun update(
+        dt: Float,
+        player: AlienPlayer,
+        solids: List<Rect2D>,
+        audio: AudioEngine,
+        onHeavyStep: (Float) -> Unit,
+        onArcFire: (Float, Float, Float, Float) -> Unit,
+        onCapture: () -> Unit
+    ) {
+        animTime += dt
+        val eyeX = x + facing * 14f
+        val eyeY = y - 150f
+        val dx = player.centerX() - eyeX
+        val dy = player.centerY() - eyeY
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -20f
+        var seesPlayer = false
+
+        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && ((dist < 470f && inFront) || dist < 92f)) {
+            if (Raycast2D.hasLineOfSight(eyeX, eyeY, player.centerX(), player.centerY(), solids)) {
+                val postureMult = when {
+                    player.isHidden && dist > 110f -> 0.0f
+                    player.y <= y - 90f && player.isCrouching -> 0.3f
+                    player.isCrouching -> 0.78f
+                    else -> 1.0f
+                }
+                val vis = max(player.visibility, if (dist < 220f) 0.85f else 0.40f) * postureMult
+                if (vis > 0.14f) {
+                    seesPlayer = true
+                    facing = if (dx >= 0f) 1f else -1f
+                    suspicion = min(1f, suspicion + vis * dt * 2.2f)
+                    investigateX = player.x
+                    if (suspicion >= 0.70f) {
+                        if (state != SoldierState.ALERT) {
+                            audio.playSfx("alert_sting", 0.95f)
+                            chargeTimer = 0.65f
+                        }
+                        state = SoldierState.ALERT
+                        stateTimer = 5.5f
+                    } else if (state != SoldierState.ALERT) {
+                        state = SoldierState.INVESTIGATE
+                        stateTimer = 4.5f
+                    }
+                }
+            }
+        }
+        if (!seesPlayer) suspicion = max(0f, suspicion - dt * 0.2f)
+
+        var moveSpeed = 0f
+        when (state) {
+            SoldierState.IDLE -> {
+                stateTimer -= dt
+                if (stateTimer <= 0f) { facing = -facing; state = SoldierState.PATROL }
+            }
+            SoldierState.PATROL -> {
+                moveSpeed = 52f
+                x += facing * moveSpeed * dt
+                if (x >= patrolMaxX) { x = patrolMaxX; state = SoldierState.IDLE; stateTimer = 2.4f }
+                else if (x <= patrolMinX) { x = patrolMinX; state = SoldierState.IDLE; stateTimer = 2.4f }
+            }
+            SoldierState.SUSPICIOUS -> {
+                stateTimer -= dt
+                if (stateTimer <= 0f) { state = SoldierState.INVESTIGATE; stateTimer = 4.5f }
+            }
+            SoldierState.INVESTIGATE -> {
+                val delta = investigateX - x
+                if (abs(delta) > 20f) {
+                    facing = if (delta > 0f) 1f else -1f
+                    moveSpeed = 72f
+                    x += facing * moveSpeed * dt
+                } else { state = SoldierState.SEARCH; stateTimer = 3.5f }
+            }
+            SoldierState.SEARCH -> {
+                stateTimer -= dt
+                if (stateTimer <= 0f) state = SoldierState.PATROL
+            }
+            SoldierState.ALERT -> {
+                val delta = player.x - x
+                facing = if (delta >= 0f) 1f else -1f
+                moveSpeed = 104f
+                val nx = x + facing * moveSpeed * dt
+                val bodyCheck = Rect2D(nx - 26f, y - 165f, 52f, 160f, blocksLight = false)
+                if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) x = nx
+
+                if (hypot(player.x - x, player.y - y) < 58f && !player.isCaptured) onCapture()
+                if (seesPlayer && !player.isDead && !player.isCaptured) {
+                    chargeTimer -= dt
+                    if (chargeTimer <= 0f) {
+                        val mx = x + facing * 48f
+                        val my = y - 108f
+                        onArcFire(mx, my, player.centerX(), player.centerY())
+                        chargeTimer = 1.25f
+                    }
+                    stateTimer = 4.5f
+                } else {
+                    chargeTimer = 0.65f
+                    stateTimer -= dt
+                    if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.2f }
+                }
+            }
+        }
+
+        val clip = when (state) {
+            SoldierState.ALERT -> if (seesPlayer && chargeTimer < 0.25f) "arc_fire" else "alert_march"
+            SoldierState.PATROL, SoldierState.INVESTIGATE -> "patrol_walk"
+            SoldierState.SUSPICIOUS, SoldierState.SEARCH -> "suspicious"
+            SoldierState.IDLE -> "idle_scan"
+        }
+        animator.play(clip)
+        if (animator.update(dt) && moveSpeed > 10f) {
+            val d = abs(player.x - x)
+            if (d < 820f) {
+                val gain = ((1f - d / 820f) * 0.90f).coerceIn(0.08f, 0.90f)
+                val pan = ((x - player.x) / 480f).coerceIn(-1f, 1f)
+                audio.playSfx("soldier_boot", gain, pan, 0.68f) // deep booming juggernaut stomp!
+                onHeavyStep(gain)
+            }
+        }
+
+        floodlight.x = x + facing * 44f
+        floodlight.y = y - 108f
+        val baseAng = if (facing > 0f) 0.10f else Math.PI.toFloat() - 0.10f
+        val sweep = if (state == SoldierState.SEARCH) sin(animTime * 2.2f) * 0.28f else sin(animTime * 1.4f) * 0.05f
+        floodlight.angleRad = baseAng + sweep
+        if (state == SoldierState.ALERT && chargeTimer < 0.35f) {
+            floodlight.r = 0.45f; floodlight.g = 0.88f; floodlight.b = 1.0f
+        } else {
+            floodlight.r = 1.0f; floodlight.g = 0.84f; floodlight.b = 0.58f
+        }
+    }
+
+    fun render(renderer: Renderer2D, tex: TexturePair) {
+        val uv = animator.currentUvRect()
+        val drawW = 144f
+        val drawH = 192f
+        renderer.drawContactShadow(x, y + 2f, 88f, 18f, alpha = 0.56f)
+        val isAlert = state == SoldierState.ALERT
+        renderer.drawSprite(
+            tex = tex,
+            x = x - drawW * 0.5f,
+            y = y - drawH + 19.5f,
+            w = drawW,
+            h = drawH,
+            u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
+            flipX = facing < 0f,
+            outlineR = if (isAlert) 0.38f else 0.96f,
+            outlineG = if (isAlert) 0.90f else 0.62f,
+            outlineB = if (isAlert) 1.0f else 0.22f,
+            outlineA = if (isAlert) 0.55f else 0.32f,
+            emissiveScale = if (isAlert) 1.85f else 1.25f
+        )
+    }
+}

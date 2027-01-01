@@ -1,0 +1,57 @@
+{
+  "frameWidth": 256,
+  "frameHeight": 192,
+  "cols": 8,
+  "rows": 5,
+  "emissive": "sprites/dog_emissive.png",
+  "clips": {
+    "idle_growl": {
+      "start": 0,
+      "count": 6,
+      "fps": 8,
+      "loop": true,
+      "footFrames": []
+    },
+    "patrol_trot": {
+      "start": 6,
+      "count": 8,
+      "fps": 12,
+      "loop": true,
+      "footFrames": [
+        1,
+        5
+      ]
+    },
+    "alert_bark": {
+      "start": 14,
+      "count": 6,
+      "fps": 12,
+      "loop": true,
+      "footFrames": []
+    },
+    "sprint_gallop": {
+      "start": 20,
+      "count": 8,
+      "fps": 18,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "leap_lunge": {
+      "start": 28,
+      "count": 6,
+      "fps": 12,
+      "loop": false,
+      "footFrames": []
+    },
+    "skid_snap": {
+      "start": 34,
+      "count": 6,
+      "fps": 12,
+      "loop": true,
+      "footFrames": []
+    }
+  }
+}

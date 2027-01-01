@@ -1,0 +1,23 @@
+{
+  "frameWidth": 256,
+  "frameHeight": 192,
+  "cols": 8,
+  "rows": 2,
+  "emissive": "sprites/drone_emissive.png",
+  "clips": {
+    "hover_patrol": {
+      "start": 0,
+      "count": 8,
+      "fps": 12,
+      "loop": true,
+      "footFrames": []
+    },
+    "alert_lock": {
+      "start": 8,
+      "count": 8,
+      "fps": 16,
+      "loop": true,
+      "footFrames": []
+    }
+  }
+}
