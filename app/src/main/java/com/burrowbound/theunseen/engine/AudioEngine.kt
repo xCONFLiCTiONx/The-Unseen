@@ -63,6 +63,7 @@ class AudioEngine(private val context: Context) {
     private var dogGrowlId = 0
     @Volatile private var dogSfxLoaded = false
     @Volatile private var pausedAtNs = 0L
+    @Volatile private var lastAppliedMusicVol = -1f
 
     private class ActiveDogStream(
         val streamId: Int,
@@ -153,11 +154,25 @@ class AudioEngine(private val context: Context) {
         val left = (vol * (1f - clampedPan.coerceAtLeast(0f) * 0.55f)).coerceIn(0f, 1f)
         val right = (vol * (1f + clampedPan.coerceAtMost(0f) * 0.55f)).coerceIn(0f, 1f)
         try {
+            val nowNs = System.nanoTime()
+            // Prevent a single dog from stacking overlapping clips and saturating AudioFlinger / SoundPool!
+            if (ownerId != null) {
+                synchronized(activeDogStreams) {
+                    activeDogStreams.removeAll { nowNs >= it.expireAtNs }
+                    val mine = activeDogStreams.filter { it.ownerId == ownerId }
+                    if (mine.size >= 2) {
+                        val oldest = mine.minByOrNull { it.expireAtNs }
+                        if (oldest != null) {
+                            try { sp.stop(oldest.streamId) } catch (_: Exception) {}
+                            activeDogStreams.remove(oldest)
+                        }
+                    }
+                }
+            }
             val streamId = sp.play(soundId, left, right, priority, 0, rate)
             if (streamId != 0 && ownerId != null) {
                 val durSec = ((dogClipDurations[soundId] ?: 0.5f) / rate) - 0.02f
                 if (durSec > 0.05f) {
-                    val nowNs = System.nanoTime()
                     val expireAtNs = nowNs + (durSec * 1_000_000_000f).toLong()
                     synchronized(activeDogStreams) {
                         activeDogStreams.removeAll { it.streamId == streamId || nowNs >= it.expireAtNs }
@@ -275,7 +290,10 @@ class AudioEngine(private val context: Context) {
         try {
             val duck = if (silenceTimer > 0f) 0.12f else 1f
             val v = (masterVolume * ambientVolume * duck).coerceIn(0f, 1f)
-            musicPlayer?.setVolume(v, v)
+            if (abs(v - lastAppliedMusicVol) >= 0.004f) {
+                lastAppliedMusicVol = v
+                musicPlayer?.setVolume(v, v)
+            }
         } catch (_: Exception) {}
     }
 
@@ -332,6 +350,7 @@ class AudioEngine(private val context: Context) {
                 }
                 prepare()
                 val v = (masterVolume * ambientVolume).coerceIn(0f, 1f)
+                lastAppliedMusicVol = v
                 setVolume(v, v)
                 start()
             }
@@ -765,17 +784,17 @@ class AudioEngine(private val context: Context) {
                     }
                 }
 
-                // Gentle ambient exterior rain hiss (fades in smoothly past airlock)
+                // Gentle warm exterior rain bed (low-passed, never harsh static hiss!)
                 var rainL = 0f
                 var rainR = 0f
                 if (smoothOutdoor > 0.01f) {
                     val w2 = (((rngState ushr 7) xor rngState) and 0xFFFF) / 32768f - 1f
-                    rainLpL += (white - rainLpL) * 0.24f
-                    rainHpL += (rainLpL - rainHpL) * 0.025f
-                    rainLpR += (w2 - rainLpR) * 0.24f
-                    rainHpR += (rainLpR - rainHpR) * 0.025f
-                    val gust = 0.80f + 0.20f * sin(t * 0.37f)
-                    val rGain = 0.14f * smoothOutdoor * gust * aVol
+                    rainLpL += (white - rainLpL) * 0.09f
+                    rainHpL += (rainLpL - rainHpL) * 0.018f
+                    rainLpR += (w2 - rainLpR) * 0.09f
+                    rainHpR += (rainLpR - rainHpR) * 0.018f
+                    val gust = 0.82f + 0.18f * sin(t * 0.37f)
+                    val rGain = 0.038f * smoothOutdoor * gust * aVol
                     rainL = (rainLpL - rainHpL) * rGain
                     rainR = (rainLpR - rainHpR) * rGain
                 }

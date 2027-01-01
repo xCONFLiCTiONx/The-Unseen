@@ -36,7 +36,13 @@ class SoldierAI(
     var investigateX: Float = x
     var animTime: Float = 0f
     private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
-    private var aimTimer: Float = 0.38f
+    private var aimTimer: Float = 0.14f
+    private var confirmTimer: Float = 0f
+    private var confirmActive: Boolean = false
+    private var confirmMaxDuration: Float = 0.8f
+    private var confirmedMemoryTimer: Float = 0f
+    private var lastSeenX: Float = x
+    private var lastSeenY: Float = y - 37f
     private var returningToPost: Boolean = false
     val animator = SpriteAnimator(sheetMeta)
 
@@ -97,7 +103,10 @@ class SoldierAI(
         state = if (isStationary) SoldierState.IDLE else SoldierState.PATROL
         suspicion = 0f
         stateTimer = 0f
-        aimTimer = 0.38f
+        aimTimer = 0.14f
+        confirmTimer = 0f
+        confirmActive = false
+        confirmedMemoryTimer = 0f
         investigateX = startX
         animator.play(if (isStationary) "idle_scan" else "patrol_walk")
         updateFlashlight(0f)
@@ -156,11 +165,20 @@ class SoldierAI(
         flashlight.enabled = true
         animTime += dt
         val dx = player.centerX() - flashlight.x
-        val dist = hypot(dx, player.centerY() - flashlight.y)
+        val dy = player.centerY() - flashlight.y
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -12f
+        val vertAngle = abs(atan2(dy, max(1f, abs(dx))))
         val effRange = 420f * sightPenaltyFactor.coerceIn(0.28f, 1.0f)
+        val shootRange = 440f * sightPenaltyFactor.coerceIn(0.45f, 1.0f)
+        val playerRunning = abs(player.vx) > 195f
         var seesPlayer = false
+        var seenInFlashlight = false
 
-        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && !player.isHidden) {
+        val alreadyConfirmed = (state == SoldierState.ALERT && confirmedMemoryTimer > 0f)
+        val canSpotPosture = !player.isDead && !player.isCaptured && !player.isHidden &&
+            (!player.isCamouflaged || alreadyConfirmed)
+        if (canSpotPosture) {
             val bodyH = if (player.isCrouching) player.crouchH else player.standH
             val litCenter = LightSampler.sampleSingleLightIllumination(
                 player.centerX(), player.centerY(), flashlight, solids
@@ -169,53 +187,102 @@ class SoldierAI(
                 player.centerX(), player.y - bodyH * 0.82f, flashlight, solids
             )
             val flashLit = max(litCenter, litUpper)
-            if (flashLit > 0.08f) {
-                val postureMult = if (player.isCrouching) 0.72f else 1.0f
-                val effectiveVis = flashLit * postureMult
-                val distFactor = (1f - dist / effRange).coerceIn(0f, 1f)
-                val detectRate = effectiveVis * (0.75f + 2.4f * distFactor) * sightPenaltyFactor
+            val hasLOS = if (flashLit > 0.08f) true else {
+                inFront && vertAngle < 0.50f && Raycast2D.hasLineOfSight(
+                    flashlight.x, flashlight.y, player.centerX(), player.centerY(), solids
+                )
+            }
+            val inLitOrOpenSpace = hasLOS && inFront && vertAngle < 0.50f && (
+                (player.visibility >= 0.28f && dist < 560f * sightPenaltyFactor.coerceIn(0.45f, 1.0f)) ||
+                (!player.isCrouching && dist < effRange * 1.05f && player.visibility >= 0.14f) ||
+                (dist < 175f * sightPenaltyFactor.coerceIn(0.5f, 1.0f) && player.visibility >= 0.16f)
+            )
+            val trackBlended = alreadyConfirmed && player.isCamouflaged && hasLOS &&
+                hypot(player.centerX() - lastSeenX, player.centerY() - lastSeenY) < 95f
 
-                if (detectRate > 0.08f) {
-                    seesPlayer = true
-                    facing = if (dx >= 0f) 1f else -1f
-                    suspicion = min(1f, suspicion + detectRate * dt * 2.65f)
-                    investigateX = player.x
-                    if (suspicion >= 0.72f) {
-                        if (state != SoldierState.ALERT) {
-                            audio.playSfx("alert_sting", 0.95f)
-                            audio.playSfx("soldier_radio", 0.7f, ((x - player.x) / 400f).coerceIn(-1f, 1f))
-                            onRadioBackup(player.x)
-                            aimTimer = 0.36f
-                        }
-                        state = SoldierState.ALERT
-                        stateTimer = 5.5f
-                    } else if (suspicion >= 0.25f && state != SoldierState.ALERT) {
-                        state = SoldierState.INVESTIGATE
-                        stateTimer = 4.5f
-                    }
-                }
+            if (flashLit > 0.08f && !player.isCamouflaged) {
+                seesPlayer = true
+                seenInFlashlight = true
+            } else if (inLitOrOpenSpace && !player.isCamouflaged) {
+                seesPlayer = true
+            } else if (trackBlended) {
+                seesPlayer = true
             }
         }
 
-        if (!seesPlayer) {
-            suspicion = max(0f, suspicion - dt * 0.22f)
+        if (seesPlayer) {
+            facing = if (dx >= 0f) 1f else -1f
+            investigateX = player.x
+            lastSeenX = player.centerX()
+            lastSeenY = player.centerY()
+
+            if (state == SoldierState.ALERT) {
+                confirmedMemoryTimer = 1.85f
+                suspicion = 1f
+                confirmActive = false
+                confirmTimer = 0f
+            } else {
+                val distNorm = (dist / 540f).coerceIn(0f, 1f)
+                var baseConfirm = (0.14f + distNorm * distNorm * 1.15f) / sightPenaltyFactor.coerceIn(0.40f, 1.0f)
+                if (seenInFlashlight) baseConfirm *= 0.78f
+                if (player.isCrouching) baseConfirm *= 1.25f
+                baseConfirm = baseConfirm.coerceIn(0.12f, 1.45f)
+
+                if (!confirmActive) {
+                    confirmActive = true
+                    confirmMaxDuration = baseConfirm
+                    confirmTimer = baseConfirm
+                    if (state == SoldierState.IDLE || state == SoldierState.PATROL) {
+                        state = if (isStationary && !leavesPostForSound) SoldierState.SUSPICIOUS else SoldierState.INVESTIGATE
+                        stateTimer = 4.5f
+                    }
+                } else {
+                    confirmMaxDuration = min(confirmMaxDuration, max(0.12f, baseConfirm))
+                    confirmTimer -= dt * (if (seenInFlashlight) 1.25f else 1.0f)
+                }
+                suspicion = (1f - confirmTimer / max(0.12f, confirmMaxDuration)).coerceIn(0.15f, 1f)
+                if (confirmTimer <= 0f) {
+                    confirmActive = false
+                    confirmedMemoryTimer = 1.85f
+                    audio.playSfx("alert_sting", 0.95f)
+                    audio.playSfx("soldier_radio", 0.7f, ((x - player.x) / 400f).coerceIn(-1f, 1f))
+                    onRadioBackup(player.x)
+                    aimTimer = 0.14f
+                    state = SoldierState.ALERT
+                    stateTimer = 5.5f
+                }
+            }
+        } else {
+            if (confirmedMemoryTimer > 0f) {
+                confirmedMemoryTimer = max(0f, confirmedMemoryTimer - dt)
+            }
+            if (confirmActive) {
+                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.45f)
+                if (confirmTimer >= confirmMaxDuration) confirmActive = false
+            }
+            suspicion = max(0f, suspicion - dt * 0.25f)
         }
 
         var moveSpeed = 0f
         if (isStationary) {
             when (state) {
                 SoldierState.ALERT -> {
-                    val delta = player.x - x
-                    facing = if (delta >= 0f) 1f else -1f
-                    if (seesPlayer && !player.isDead && !player.isCaptured) {
+                    val hasLock = seesPlayer || (confirmedMemoryTimer > 0f && !player.isDead && !player.isCaptured &&
+                        Raycast2D.hasLineOfSight(flashlight.x, flashlight.y, lastSeenX, lastSeenY, solids))
+                    val fireTargetX = if (seesPlayer) player.centerX() else lastSeenX
+                    val fireTargetY = if (seesPlayer) player.centerY() else lastSeenY
+                    val targetDist = hypot(fireTargetX - flashlight.x, fireTargetY - flashlight.y)
+                    val inShootRange = targetDist <= shootRange
+                    if (hasLock && !player.isDead && !player.isCaptured && inShootRange) {
+                        facing = if (fireTargetX >= x) 1f else -1f
                         aimTimer -= dt
                         if (aimTimer <= 0f) {
-                            onShootPlayer(x + facing * 38f, y - 106f, player.centerX(), player.centerY())
-                            aimTimer = 0.9f
+                            onShootPlayer(x + facing * 38f, y - 106f, fireTargetX, fireTargetY)
+                            aimTimer = 0.78f
                         }
                         stateTimer = 4.0f
                     } else {
-                        aimTimer = 0.36f
+                        aimTimer = 0.14f
                         stateTimer -= dt
                         if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.5f }
                     }
@@ -336,33 +403,45 @@ class SoldierAI(
                     if (stateTimer <= 0f) state = SoldierState.PATROL
                 }
                 SoldierState.ALERT -> {
-                    val targetX = if (seesPlayer) player.x else investigateX
+                    val hasLock = seesPlayer || (confirmedMemoryTimer > 0f && !player.isDead && !player.isCaptured &&
+                        Raycast2D.hasLineOfSight(flashlight.x, flashlight.y, lastSeenX, lastSeenY, solids))
+                    val fireTargetX = if (seesPlayer) player.centerX() else lastSeenX
+                    val fireTargetY = if (seesPlayer) player.centerY() else lastSeenY
+                    val targetDist = hypot(fireTargetX - flashlight.x, fireTargetY - flashlight.y)
+                    val inShootRange = targetDist <= shootRange
+                    val targetX = if (hasLock) fireTargetX else investigateX
                     val delta = targetX - x
-                    val stopDist = if (seesPlayer) 48f else 22f
-                    if (abs(delta) > stopDist) {
+
+                    val shouldMove = when {
+                        !hasLock -> abs(delta) > 22f
+                        playerRunning && seesPlayer -> abs(delta) > 55f
+                        !inShootRange -> true
+                        else -> false
+                    }
+                    if (shouldMove) {
                         facing = if (delta >= 0f) 1f else -1f
-                        moveSpeed = 195f
+                        moveSpeed = if (playerRunning) 198f else 156f
                         val nextX = x + facing * moveSpeed * dt
                         val bodyCheck = Rect2D(nextX - 18f, y - 145f, 36f, 140f, blocksLight = false)
                         if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
                             x = nextX
                         }
                     }
-                    if (hypot(player.x - x, player.y - y) < 48f && !player.isCaptured) {
+                    if (hypot(player.x - x, player.y - y) < 48f && !player.isCaptured && !player.isCamouflaged) {
                         onCapturePlayer()
                     }
-                    if (seesPlayer && !player.isDead && !player.isCaptured) {
-                        facing = if (dx >= 0f) 1f else -1f
+                    if (hasLock && !player.isDead && !player.isCaptured && inShootRange) {
+                        facing = if (fireTargetX >= x) 1f else -1f
                         aimTimer -= dt
                         if (aimTimer <= 0f) {
                             val muzzleX = x + facing * 38f
                             val muzzleY = y - 106f
-                            onShootPlayer(muzzleX, muzzleY, player.centerX(), player.centerY())
-                            aimTimer = 0.9f
+                            onShootPlayer(muzzleX, muzzleY, fireTargetX, fireTargetY)
+                            aimTimer = 0.78f
                         }
                         stateTimer = 4.0f
                     } else {
-                        aimTimer = 0.36f
+                        aimTimer = 0.14f
                         stateTimer -= dt
                         if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.5f }
                     }
@@ -373,7 +452,7 @@ class SoldierAI(
 
         val clip = when (state) {
             SoldierState.ALERT -> when {
-                isStationary -> "capture"
+                isStationary || moveSpeed <= 10f -> "capture"
                 hypot(player.x - x, player.y - y) < 55f -> "capture"
                 else -> "alert_run"
             }

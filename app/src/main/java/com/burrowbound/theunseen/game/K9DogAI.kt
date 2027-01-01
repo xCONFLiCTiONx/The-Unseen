@@ -56,6 +56,7 @@ class K9DogAI(
     private var kennelAlertLevel: Float = 0f
     private var kennelLastVolScale: Float = 0.5f
     private var kennelLastFierce: Boolean = false
+    private var kennelPrevTier: Int = 0
 
     // Subtle red harness beacon + glowing eyes reflected faintly on floor!
     val beacon = LightSource(
@@ -241,13 +242,22 @@ class K9DogAI(
                 kennelAlertLevel += (targetAlert - kennelAlertLevel) * min(1f, dt * 6f)
 
                 val inRange = !player.isDead && !player.isCaptured && dist < detectRange
+                val alertTier = when {
+                    isCamo && player.isCrouching -> 0
+                    isCamo && !isRunning -> 1
+                    !isCamo && isRunning -> 3
+                    else -> 2
+                }
                 if (inRange) {
-                    // React quickly if the player breaks camo or starts sprinting right past the cage!
-                    if (!isCamo && isRunning && growlCooldown > 0.25f) {
-                        growlCooldown = 0.08f + rng.nextFloat() * 0.16f
-                    } else if (!isCamo && growlCooldown > 0.75f && !player.isCrouching) {
-                        growlCooldown = 0.18f + rng.nextFloat() * 0.32f
+                    // Only cut the wait timer ONCE on a rising stealth->exposed/running transition (never every frame!)
+                    if (alertTier > kennelPrevTier && kennelQueue.isEmpty()) {
+                        if (alertTier == 3 && growlCooldown > 0.28f) {
+                            growlCooldown = 0.08f + rng.nextFloat() * 0.16f
+                        } else if (alertTier == 2 && growlCooldown > 0.65f) {
+                            growlCooldown = 0.18f + rng.nextFloat() * 0.30f
+                        }
                     }
+                    kennelPrevTier = alertTier
                     // 1. Drain any active multi-bark / growl burst with irregular natural canine timing!
                     if (kennelQueue.isNotEmpty()) {
                         if (targetVol > kennelLastVolScale) {
@@ -348,18 +358,19 @@ class K9DogAI(
                                 }
                             }
                             kennelNextNoteTimer = 0f
-                            // Fully random irregular wait before the next burst!
+                            // Fully random irregular wait before the next burst (natural spacing, never machine-gunned!)
                             growlCooldown = when {
-                                isCamo && player.isCrouching -> 2.3f + rng.nextFloat() * 3.1f
-                                isCamo && !isRunning -> 1.6f + rng.nextFloat() * 2.4f
-                                isRunning && !isCamo -> 0.45f + rng.nextFloat() * 1.15f
-                                player.isCrouching && !isCamo -> 0.95f + rng.nextFloat() * 1.75f
-                                else -> 0.65f + rng.nextFloat() * 1.55f
+                                isCamo && player.isCrouching -> 2.8f + rng.nextFloat() * 3.4f
+                                isCamo && !isRunning -> 2.0f + rng.nextFloat() * 2.4f
+                                isRunning && !isCamo -> 0.95f + rng.nextFloat() * 1.15f
+                                player.isCrouching && !isCamo -> 1.5f + rng.nextFloat() * 1.9f
+                                else -> 1.3f + rng.nextFloat() * 1.5f
                             }
                         }
                     }
                 } else {
                     kennelQueue.clear()
+                    kennelPrevTier = 0
                     // Re-arm quickly with random lead-in when player walks back into range
                     if (growlCooldown > 0.65f) growlCooldown = 0.22f + rng.nextFloat() * 0.45f
                 }
@@ -562,11 +573,11 @@ class K9DogAI(
                 // Frenetically jumping and barking against the slammed door/gate behind you!
                 val g = audioGain(dist)
                 if (g > 0.001f && barkCooldown <= 0f) {
-                    barkCooldown = 0.52f + rng.nextFloat() * 0.48f
-                    if (rng.nextFloat() < 0.28f) {
-                        audio.playDogSnarl(g, pan, ownerId = id, volumeScale = 0.90f)
+                    barkCooldown = 0.95f + rng.nextFloat() * 0.85f
+                    if (rng.nextFloat() < 0.25f) {
+                        audio.playDogSnarl(g, pan, ownerId = id, volumeScale = 0.88f)
                     } else {
-                        audio.playDogBark(g, pan, fierce = true, ownerId = id, volumeScale = 0.96f)
+                        audio.playDogBark(g, pan, fierce = true, ownerId = id, volumeScale = 0.94f, allowFrenzy = false)
                     }
                     if (dist < 420f) onDoorSlamImpact(x + facing * 20f, y - 36f)
                 }

@@ -46,7 +46,13 @@ class VoltRobotAI(
     var pendingLandDust: Boolean = false
     val voicePitchOffset: Float = 0.88f + ((id.hashCode() and 0xFF) / 255f) * 0.24f
 
-    private var aimTimer: Float = 0.42f
+    private var aimTimer: Float = 0.14f
+    private var confirmTimer: Float = 0f
+    private var confirmActive: Boolean = false
+    private var confirmMaxDuration: Float = 0.8f
+    private var confirmedMemoryTimer: Float = 0f
+    private var lastSeenX: Float = x
+    private var lastSeenY: Float = y - 37f
     private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
     val animator = SpriteAnimator(sheetMeta)
 
@@ -86,6 +92,9 @@ class VoltRobotAI(
         overheatTimer = 0f
         rebootTimer = 2.6f
         suspicion = 0f
+        confirmTimer = 0f
+        confirmActive = false
+        confirmedMemoryTimer = 0f
         state = SoldierState.IDLE
         stateTimer = 2.6f
     }
@@ -235,12 +244,22 @@ class VoltRobotAI(
         headlamp.enabled = true
         headlamp.canDetectPlayer = true
         val dx = player.centerX() - headlamp.x
-        val dist = hypot(dx, player.centerY() - headlamp.y)
+        val dy = player.centerY() - headlamp.y
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -12f
+        val vertAngle = abs(atan2(dy, max(1f, abs(dx))))
+        val shootRange = 365f
+        val playerRunning = abs(player.vx) > 195f
         var seesPlayer = false
+        var seenInHeadlamp = false
 
-        // Note: while player is in Device Link / possessing another device, alien stays motionless;
-        // Volt Robot only detects an unhidden alien physically illuminated inside its headlamp cone.
-        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && !player.isHidden) {
+        // Note: Volt Robot detects via (1) its own headlamp cone at any angle, OR
+        // (2) lit/open space ahead within a natural horizontal FOV (never steeply below a catwalk).
+        // Already-locked (ALERT) targets cannot evade a fatal shot merely by tapping BLEND!
+        val alreadyConfirmed = (state == SoldierState.ALERT && confirmedMemoryTimer > 0f)
+        val canSpotPosture = !player.isDead && !player.isCaptured && !player.isHidden &&
+            (!player.isCamouflaged || alreadyConfirmed)
+        if (canSpotPosture) {
             val bodyH = if (player.isCrouching) player.crouchH else player.standH
             val litCenter = LightSampler.sampleSingleLightIllumination(
                 player.centerX(), player.centerY(), headlamp, solids
@@ -249,34 +268,85 @@ class VoltRobotAI(
                 player.centerX(), player.y - bodyH * 0.82f, headlamp, solids
             )
             val headlampLit = max(litCenter, litUpper)
-            if (headlampLit > 0.08f) {
-                val postureMult = if (player.isCrouching) 0.72f else 1.0f
-                val effVis = headlampLit * postureMult
-                val distFactor = (1f - dist / headlamp.range).coerceIn(0f, 1f)
-                val detectRate = effVis * (0.78f + 2.4f * distFactor)
-                if (detectRate > 0.08f) {
-                    seesPlayer = true
-                    facing = if (dx >= 0f) 1f else -1f
-                    suspicion = min(1f, suspicion + detectRate * dt * 2.5f)
-                    investigateX = player.x
-                    if (suspicion >= 0.72f) {
-                        if (state != SoldierState.ALERT) {
-                            audio.playSfx("alert_sting", 0.85f)
-                            audio.playSfx("electric_arc", 0.42f, ((x - player.x) / 420f).coerceIn(-1f, 1f), 1.35f)
-                            onRadioBackup(player.x)
-                            aimTimer = 0.42f
-                        }
-                        state = SoldierState.ALERT
-                        stateTimer = 5.5f
-                    } else if (suspicion >= 0.25f && state != SoldierState.ALERT) {
-                        if (state == SoldierState.IDLE || state == SoldierState.PATROL) pendingQueryChatter = true
+            val hasLOS = if (headlampLit > 0.08f) true else {
+                inFront && vertAngle < 0.50f && Raycast2D.hasLineOfSight(
+                    headlamp.x, headlamp.y, player.centerX(), player.centerY(), solids
+                )
+            }
+            val inLitOrOpenSpace = hasLOS && inFront && vertAngle < 0.50f && (
+                (player.visibility >= 0.28f && dist < 540f) ||
+                (!player.isCrouching && dist < 440f && player.visibility >= 0.14f) ||
+                (dist < 175f && player.visibility >= 0.16f)
+            )
+            // Once already locked onto player and they blend right in front of us, keep track briefly!
+            val trackBlended = alreadyConfirmed && player.isCamouflaged && hasLOS &&
+                hypot(player.centerX() - lastSeenX, player.centerY() - lastSeenY) < 95f
+
+            if (headlampLit > 0.08f && !player.isCamouflaged) {
+                seesPlayer = true
+                seenInHeadlamp = true
+            } else if (inLitOrOpenSpace && !player.isCamouflaged) {
+                seesPlayer = true
+            } else if (trackBlended) {
+                seesPlayer = true
+            }
+        }
+
+        if (seesPlayer) {
+            facing = if (dx >= 0f) 1f else -1f
+            investigateX = player.x
+            lastSeenX = player.centerX()
+            lastSeenY = player.centerY()
+
+            if (state == SoldierState.ALERT) {
+                confirmedMemoryTimer = 1.85f
+                suspicion = 1f
+                confirmActive = false
+                confirmTimer = 0f
+            } else {
+                // Short distance-scaled confirmation timer: closer = near instant, far = brief pause while advancing
+                val distNorm = (dist / 520f).coerceIn(0f, 1f)
+                var baseConfirm = 0.14f + distNorm * distNorm * 1.15f
+                if (seenInHeadlamp) baseConfirm *= 0.78f
+                if (player.isCrouching) baseConfirm *= 1.25f
+                baseConfirm = baseConfirm.coerceIn(0.12f, 1.40f)
+
+                if (!confirmActive) {
+                    confirmActive = true
+                    confirmMaxDuration = baseConfirm
+                    confirmTimer = baseConfirm
+                    if (state == SoldierState.IDLE || state == SoldierState.PATROL) {
+                        pendingQueryChatter = true
                         state = SoldierState.INVESTIGATE
                         stateTimer = 4.8f
                     }
+                } else {
+                    // Getting closer speeds up remaining confirmation proportionally
+                    confirmMaxDuration = min(confirmMaxDuration, max(0.12f, baseConfirm))
+                    confirmTimer -= dt * (if (seenInHeadlamp) 1.25f else 1.0f)
+                }
+                suspicion = (1f - confirmTimer / max(0.12f, confirmMaxDuration)).coerceIn(0.15f, 1f)
+                if (confirmTimer <= 0f) {
+                    confirmActive = false
+                    confirmedMemoryTimer = 1.85f
+                    audio.playSfx("alert_sting", 0.85f)
+                    audio.playSfx("electric_arc", 0.42f, ((x - player.x) / 420f).coerceIn(-1f, 1f), 1.35f)
+                    onRadioBackup(player.x)
+                    aimTimer = 0.14f
+                    state = SoldierState.ALERT
+                    stateTimer = 5.5f
                 }
             }
+        } else {
+            if (confirmedMemoryTimer > 0f) {
+                confirmedMemoryTimer = max(0f, confirmedMemoryTimer - dt)
+            }
+            if (confirmActive) {
+                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.45f)
+                if (confirmTimer >= confirmMaxDuration) confirmActive = false
+            }
+            suspicion = max(0f, suspicion - dt * 0.25f)
         }
-        if (!seesPlayer) suspicion = max(0f, suspicion - dt * 0.22f)
 
         var moveSpeed = 0f
         when (state) {
@@ -332,29 +402,44 @@ class VoltRobotAI(
                 if (stateTimer <= 0f) state = SoldierState.PATROL
             }
             SoldierState.ALERT -> {
-                val targetX = if (seesPlayer) player.x else investigateX
+                val hasLock = seesPlayer || (confirmedMemoryTimer > 0f && !player.isDead && !player.isCaptured &&
+                    Raycast2D.hasLineOfSight(headlamp.x, headlamp.y, lastSeenX, lastSeenY, solids))
+                val fireTargetX = if (seesPlayer) player.centerX() else lastSeenX
+                val fireTargetY = if (seesPlayer) player.centerY() else lastSeenY
+                val targetDist = hypot(fireTargetX - headlamp.x, fireTargetY - headlamp.y)
+                val inShootRange = targetDist <= shootRange
+                val targetX = if (hasLock) fireTargetX else investigateX
                 val delta = targetX - x
-                val stopDist = if (seesPlayer) 85f else 22f
-                if (abs(delta) > stopDist) {
+
+                // Core rule: if confirmed and in range while player is NOT running -> STOP AND FIRE!
+                // If player IS running OR out of shooting range -> CHASE / move closer and shoot once in range!
+                val shouldMove = when {
+                    !hasLock -> abs(delta) > 22f
+                    playerRunning && seesPlayer -> abs(delta) > 75f
+                    !inShootRange -> true
+                    else -> false
+                }
+                if (shouldMove) {
                     facing = if (delta >= 0f) 1f else -1f
-                    moveSpeed = 178f
+                    moveSpeed = if (playerRunning) 188f else 156f
                     val nx = x + facing * moveSpeed * dt
                     val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
                     if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
                         x = nx
                     }
                 }
-                if (seesPlayer && !player.isDead && !player.isCaptured && dist < 340f) {
-                    facing = if (dx >= 0f) 1f else -1f
+
+                if (hasLock && !player.isDead && !player.isCaptured && inShootRange) {
+                    facing = if (fireTargetX >= x) 1f else -1f
                     aimTimer -= dt
                     if (aimTimer <= 0f) {
                         zapAnimTimer = 0.34f
-                        onZapPlayer(muzzleX(), muzzleY(), player.centerX(), player.centerY())
-                        aimTimer = 0.95f
+                        onZapPlayer(muzzleX(), muzzleY(), fireTargetX, fireTargetY)
+                        aimTimer = 0.72f
                     }
                     stateTimer = 4.2f
                 } else {
-                    aimTimer = 0.42f
+                    aimTimer = 0.14f
                     stateTimer -= dt
                     if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.2f }
                 }
@@ -364,7 +449,8 @@ class VoltRobotAI(
 
         val clip = when {
             zapAnimTimer > 0f -> "electrocute"
-            state == SoldierState.ALERT -> "alert_run"
+            state == SoldierState.ALERT && moveSpeed > 10f -> "alert_run"
+            state == SoldierState.ALERT -> "suspicious"
             state == SoldierState.PATROL || state == SoldierState.INVESTIGATE -> "patrol_walk"
             state == SoldierState.SUSPICIOUS || state == SoldierState.SEARCH -> "suspicious"
             else -> "idle_scan"

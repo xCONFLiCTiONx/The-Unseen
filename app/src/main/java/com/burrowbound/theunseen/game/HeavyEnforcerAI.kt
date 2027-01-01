@@ -30,7 +30,13 @@ class HeavyEnforcerAI(
     var investigateX: Float = x
     var animTime: Float = 0f
     var isDead: Boolean = false
-    private var chargeTimer: Float = 0.65f
+    private var chargeTimer: Float = 0.18f
+    private var confirmTimer: Float = 0f
+    private var confirmActive: Boolean = false
+    private var confirmMaxDuration: Float = 0.85f
+    private var confirmedMemoryTimer: Float = 0f
+    private var lastSeenX: Float = x
+    private var lastSeenY: Float = y - 37f
     val animator = SpriteAnimator(sheetMeta)
 
     val floodlight = LightSource(
@@ -115,10 +121,19 @@ class HeavyEnforcerAI(
         floodlight.enabled = true
         animTime += dt
         val dx = player.centerX() - floodlight.x
-        val dist = hypot(dx, player.centerY() - floodlight.y)
+        val dy = player.centerY() - floodlight.y
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -12f
+        val vertAngle = abs(atan2(dy, max(1f, abs(dx))))
+        val shootRange = 410f
+        val playerRunning = abs(player.vx) > 195f
         var seesPlayer = false
+        var seenInFloodlight = false
 
-        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && !player.isHidden) {
+        val alreadyConfirmed = (state == SoldierState.ALERT && confirmedMemoryTimer > 0f)
+        val canSpotPosture = !player.isDead && !player.isCaptured && !player.isHidden &&
+            (!player.isCamouflaged || alreadyConfirmed)
+        if (canSpotPosture) {
             val bodyH = if (player.isCrouching) player.crouchH else player.standH
             val litCenter = LightSampler.sampleSingleLightIllumination(
                 player.centerX(), player.centerY(), floodlight, solids
@@ -127,29 +142,79 @@ class HeavyEnforcerAI(
                 player.centerX(), player.y - bodyH * 0.82f, floodlight, solids
             )
             val floodLit = max(litCenter, litUpper)
-            if (floodLit > 0.08f) {
-                val postureMult = if (player.isCrouching) 0.78f else 1.0f
-                val vis = floodLit * postureMult
-                if (vis > 0.08f) {
-                    seesPlayer = true
-                    facing = if (dx >= 0f) 1f else -1f
-                    suspicion = min(1f, suspicion + vis * dt * 2.2f)
-                    investigateX = player.x
-                    if (suspicion >= 0.70f) {
-                        if (state != SoldierState.ALERT) {
-                            audio.playSfx("alert_sting", 0.95f)
-                            chargeTimer = 0.65f
-                        }
-                        state = SoldierState.ALERT
-                        stateTimer = 5.5f
-                    } else if (state != SoldierState.ALERT) {
+            val hasLOS = if (floodLit > 0.08f) true else {
+                inFront && vertAngle < 0.50f && Raycast2D.hasLineOfSight(
+                    floodlight.x, floodlight.y, player.centerX(), player.centerY(), solids
+                )
+            }
+            val inLitOrOpenSpace = hasLOS && inFront && vertAngle < 0.50f && (
+                (player.visibility >= 0.28f && dist < 560f) ||
+                (!player.isCrouching && dist < 460f && player.visibility >= 0.14f) ||
+                (dist < 185f && player.visibility >= 0.16f)
+            )
+            val trackBlended = alreadyConfirmed && player.isCamouflaged && hasLOS &&
+                hypot(player.centerX() - lastSeenX, player.centerY() - lastSeenY) < 95f
+
+            if (floodLit > 0.08f && !player.isCamouflaged) {
+                seesPlayer = true
+                seenInFloodlight = true
+            } else if (inLitOrOpenSpace && !player.isCamouflaged) {
+                seesPlayer = true
+            } else if (trackBlended) {
+                seesPlayer = true
+            }
+        }
+
+        if (seesPlayer) {
+            facing = if (dx >= 0f) 1f else -1f
+            investigateX = player.x
+            lastSeenX = player.centerX()
+            lastSeenY = player.centerY()
+
+            if (state == SoldierState.ALERT) {
+                confirmedMemoryTimer = 1.85f
+                suspicion = 1f
+                confirmActive = false
+                confirmTimer = 0f
+            } else {
+                val distNorm = (dist / 540f).coerceIn(0f, 1f)
+                var baseConfirm = 0.16f + distNorm * distNorm * 1.15f
+                if (seenInFloodlight) baseConfirm *= 0.78f
+                if (player.isCrouching) baseConfirm *= 1.25f
+                baseConfirm = baseConfirm.coerceIn(0.14f, 1.45f)
+
+                if (!confirmActive) {
+                    confirmActive = true
+                    confirmMaxDuration = baseConfirm
+                    confirmTimer = baseConfirm
+                    if (state == SoldierState.IDLE || state == SoldierState.PATROL) {
                         state = SoldierState.INVESTIGATE
                         stateTimer = 4.5f
                     }
+                } else {
+                    confirmMaxDuration = min(confirmMaxDuration, max(0.14f, baseConfirm))
+                    confirmTimer -= dt * (if (seenInFloodlight) 1.25f else 1.0f)
+                }
+                suspicion = (1f - confirmTimer / max(0.14f, confirmMaxDuration)).coerceIn(0.15f, 1f)
+                if (confirmTimer <= 0f) {
+                    confirmActive = false
+                    confirmedMemoryTimer = 1.85f
+                    audio.playSfx("alert_sting", 0.95f)
+                    chargeTimer = 0.18f
+                    state = SoldierState.ALERT
+                    stateTimer = 5.5f
                 }
             }
+        } else {
+            if (confirmedMemoryTimer > 0f) {
+                confirmedMemoryTimer = max(0f, confirmedMemoryTimer - dt)
+            }
+            if (confirmActive) {
+                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.45f)
+                if (confirmTimer >= confirmMaxDuration) confirmActive = false
+            }
+            suspicion = max(0f, suspicion - dt * 0.25f)
         }
-        if (!seesPlayer) suspicion = max(0f, suspicion - dt * 0.2f)
 
         var moveSpeed = 0f
         when (state) {
@@ -195,30 +260,42 @@ class HeavyEnforcerAI(
                 if (stateTimer <= 0f) state = SoldierState.PATROL
             }
             SoldierState.ALERT -> {
-                val targetX = if (seesPlayer) player.x else investigateX
+                val hasLock = seesPlayer || (confirmedMemoryTimer > 0f && !player.isDead && !player.isCaptured &&
+                    Raycast2D.hasLineOfSight(floodlight.x, floodlight.y, lastSeenX, lastSeenY, solids))
+                val fireTargetX = if (seesPlayer) player.centerX() else lastSeenX
+                val fireTargetY = if (seesPlayer) player.centerY() else lastSeenY
+                val targetDist = hypot(fireTargetX - floodlight.x, fireTargetY - floodlight.y)
+                val inShootRange = targetDist <= shootRange
+                val targetX = if (hasLock) fireTargetX else investigateX
                 val delta = targetX - x
-                val stopDist = if (seesPlayer) 52f else 22f
-                if (abs(delta) > stopDist) {
+
+                val shouldMove = when {
+                    !hasLock -> abs(delta) > 22f
+                    playerRunning && seesPlayer -> abs(delta) > 58f
+                    !inShootRange -> true
+                    else -> false
+                }
+                if (shouldMove) {
                     facing = if (delta >= 0f) 1f else -1f
-                    moveSpeed = 104f
+                    moveSpeed = if (playerRunning) 118f else 92f
                     val nx = x + facing * moveSpeed * dt
                     val bodyCheck = Rect2D(nx - 26f, y - 165f, 52f, 160f, blocksLight = false)
                     if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) x = nx
                 }
 
-                if (hypot(player.x - x, player.y - y) < 58f && !player.isCaptured) onCapture()
-                if (seesPlayer && !player.isDead && !player.isCaptured) {
-                    facing = if (dx >= 0f) 1f else -1f
+                if (hypot(player.x - x, player.y - y) < 58f && !player.isCaptured && !player.isCamouflaged) onCapture()
+                if (hasLock && !player.isDead && !player.isCaptured && inShootRange) {
+                    facing = if (fireTargetX >= x) 1f else -1f
                     chargeTimer -= dt
                     if (chargeTimer <= 0f) {
                         val mx = x + facing * 48f
                         val my = y - 108f
-                        onArcFire(mx, my, player.centerX(), player.centerY())
-                        chargeTimer = 1.25f
+                        onArcFire(mx, my, fireTargetX, fireTargetY)
+                        chargeTimer = 0.95f
                     }
                     stateTimer = 4.5f
                 } else {
-                    chargeTimer = 0.65f
+                    chargeTimer = 0.18f
                     stateTimer -= dt
                     if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.2f }
                 }
@@ -227,7 +304,7 @@ class HeavyEnforcerAI(
         applyVerticalPhysics(dt, solids, audio, player.x, onHeavyStep)
 
         val clip = when (state) {
-            SoldierState.ALERT -> if (seesPlayer && chargeTimer < 0.25f) "arc_fire" else "alert_march"
+            SoldierState.ALERT -> if ((seesPlayer && chargeTimer < 0.25f) || moveSpeed <= 10f) "arc_fire" else "alert_march"
             SoldierState.PATROL, SoldierState.INVESTIGATE -> "patrol_walk"
             SoldierState.SUSPICIOUS, SoldierState.SEARCH -> "suspicious"
             SoldierState.IDLE -> "idle_scan"
