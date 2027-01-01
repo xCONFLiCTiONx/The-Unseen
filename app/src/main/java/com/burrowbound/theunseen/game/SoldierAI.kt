@@ -15,13 +15,17 @@ class SoldierAI(
     val patrolMinX: Float,
     val patrolMaxX: Float,
     var x: Float,
-    val y: Float,
+    var y: Float,
     initialFacing: Float,
     sheetMeta: SpriteSheetMeta,
     val isStationary: Boolean = false,
     val leavesPostForSound: Boolean = false
 ) {
+    private val spawnY: Float = y
     var facing: Float = initialFacing
+    var vy: Float = 0f
+    var onGround: Boolean = true
+    private val footHalfW: Float = 14f
     private val postFacing: Float = initialFacing
     private val postX: Float = x
     var sightPenaltyFactor: Float = 1.0f // drops during room blackout so guard loses visual advantage!
@@ -31,7 +35,7 @@ class SoldierAI(
     var stateTimer: Float = 0f
     var investigateX: Float = x
     var animTime: Float = 0f
-    private var flashSweepAngle: Float = 0f
+    private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
     private var aimTimer: Float = 0.38f
     private var returningToPost: Boolean = false
     val animator = SpriteAnimator(sheetMeta)
@@ -82,6 +86,9 @@ class SoldierAI(
 
     fun reset(startX: Float, startFacing: Float) {
         x = startX
+        y = spawnY
+        vy = 0f
+        onGround = true
         facing = startFacing
         isDead = false
         flashlight.enabled = true
@@ -143,44 +150,32 @@ class SoldierAI(
     ) {
         if (isDead) {
             flashlight.enabled = false
+            applyVerticalPhysics(dt, solids, audio, player.x)
             return
         }
         flashlight.enabled = true
         animTime += dt
-        val eyeX = x + facing * 12f
-        val eyeY = y - 134f
-
-        val dx = player.centerX() - eyeX
-        val dy = player.centerY() - eyeY
-        val dist = hypot(dx, dy)
-        val inFront = (dx * facing) > -24f
+        val dx = player.centerX() - flashlight.x
+        val dist = hypot(dx, player.centerY() - flashlight.y)
         val effRange = 420f * sightPenaltyFactor.coerceIn(0.28f, 1.0f)
-        val tooClose = dist < (85f * sightPenaltyFactor.coerceIn(0.48f, 1.0f)) && abs(dy) < 90f
         var seesPlayer = false
 
-        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && ((dist < effRange && inFront) || tooClose)) {
-            val hasLOS = Raycast2D.hasLineOfSight(eyeX, eyeY, player.centerX(), player.centerY(), solids)
-            if (hasLOS) {
-                val postureMult = when {
-                    player.isHidden -> 0.0f
-                    player.y <= y - 85f && player.isCrouching -> 0.25f
-                    player.y <= y - 85f -> 0.55f
-                    player.isCrouching -> 0.72f
-                    else -> 1.0f
-                }
-                // Even in dim corridors, a guard can see an unhidden alien directly in front of them!
-                val proximityVis = when {
-                    tooClose -> 1.0f
-                    dist < 180f * sightPenaltyFactor -> 0.85f
-                    dist < 300f * sightPenaltyFactor -> 0.50f
-                    else -> 0.25f
-                }
-                val baseVis = max(player.visibility, proximityVis)
-                val effectiveVis = baseVis * postureMult
+        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && !player.isHidden) {
+            val bodyH = if (player.isCrouching) player.crouchH else player.standH
+            val litCenter = LightSampler.sampleSingleLightIllumination(
+                player.centerX(), player.centerY(), flashlight, solids
+            )
+            val litUpper = LightSampler.sampleSingleLightIllumination(
+                player.centerX(), player.y - bodyH * 0.82f, flashlight, solids
+            )
+            val flashLit = max(litCenter, litUpper)
+            if (flashLit > 0.08f) {
+                val postureMult = if (player.isCrouching) 0.72f else 1.0f
+                val effectiveVis = flashLit * postureMult
                 val distFactor = (1f - dist / effRange).coerceIn(0f, 1f)
                 val detectRate = effectiveVis * (0.75f + 2.4f * distFactor) * sightPenaltyFactor
 
-                if (effectiveVis > 0.12f && detectRate > 0.12f) {
+                if (detectRate > 0.08f) {
                     seesPlayer = true
                     facing = if (dx >= 0f) 1f else -1f
                     suspicion = min(1f, suspicion + detectRate * dt * 2.65f)
@@ -298,11 +293,20 @@ class SoldierAI(
                 }
                 SoldierState.PATROL -> {
                     moveSpeed = 72f
-                    x += facing * moveSpeed * dt
-                    if (x >= patrolMaxX) {
-                        x = patrolMaxX; state = SoldierState.IDLE; stateTimer = 2.0f
-                    } else if (x <= patrolMinX) {
-                        x = patrolMinX; state = SoldierState.IDLE; stateTimer = 2.0f
+                    val nextX = x + facing * moveSpeed * dt
+                    val bodyCheck = Rect2D(nextX - 18f, y - 145f, 36f, 140f, blocksLight = false)
+                    if (solids.any { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                        facing = -facing; state = SoldierState.IDLE; stateTimer = 1.6f
+                    } else {
+                        val prevX = x
+                        x = nextX
+                        if (facing > 0f && x >= patrolMaxX) {
+                            if (prevX < patrolMaxX) x = patrolMaxX
+                            state = SoldierState.IDLE; stateTimer = 2.0f
+                        } else if (facing < 0f && x <= patrolMinX) {
+                            if (prevX > patrolMinX) x = patrolMinX
+                            state = SoldierState.IDLE; stateTimer = 2.0f
+                        }
                     }
                 }
                 SoldierState.SUSPICIOUS -> {
@@ -316,7 +320,13 @@ class SoldierAI(
                     if (abs(delta) > 18f) {
                         facing = if (delta > 0f) 1f else -1f
                         moveSpeed = 98f
-                        x += facing * moveSpeed * dt
+                        val nextX = x + facing * moveSpeed * dt
+                        val bodyCheck = Rect2D(nextX - 18f, y - 145f, 36f, 140f, blocksLight = false)
+                        if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                            x = nextX
+                        } else {
+                            state = SoldierState.SEARCH; stateTimer = 2.8f
+                        }
                     } else {
                         state = SoldierState.SEARCH; stateTimer = 3.2f
                     }
@@ -326,18 +336,23 @@ class SoldierAI(
                     if (stateTimer <= 0f) state = SoldierState.PATROL
                 }
                 SoldierState.ALERT -> {
-                    val delta = player.x - x
-                    facing = if (delta >= 0f) 1f else -1f
-                    moveSpeed = 195f
-                    val nextX = x + facing * moveSpeed * dt
-                    val bodyCheck = Rect2D(nextX - 18f, y - 145f, 36f, 140f, blocksLight = false)
-                    if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
-                        x = nextX
+                    val targetX = if (seesPlayer) player.x else investigateX
+                    val delta = targetX - x
+                    val stopDist = if (seesPlayer) 48f else 22f
+                    if (abs(delta) > stopDist) {
+                        facing = if (delta >= 0f) 1f else -1f
+                        moveSpeed = 195f
+                        val nextX = x + facing * moveSpeed * dt
+                        val bodyCheck = Rect2D(nextX - 18f, y - 145f, 36f, 140f, blocksLight = false)
+                        if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                            x = nextX
+                        }
                     }
                     if (hypot(player.x - x, player.y - y) < 48f && !player.isCaptured) {
                         onCapturePlayer()
                     }
                     if (seesPlayer && !player.isDead && !player.isCaptured) {
+                        facing = if (dx >= 0f) 1f else -1f
                         aimTimer -= dt
                         if (aimTimer <= 0f) {
                             val muzzleX = x + facing * 38f
@@ -354,6 +369,7 @@ class SoldierAI(
                 }
             }
         }
+        applyVerticalPhysics(dt, solids, audio, player.x)
 
         val clip = when (state) {
             SoldierState.ALERT -> when {
@@ -376,6 +392,32 @@ class SoldierAI(
         }
 
         updateFlashlight(dt)
+    }
+
+    private fun applyVerticalPhysics(dt: Float, solids: List<Rect2D>, audio: AudioEngine, listenerX: Float) {
+        val wasOnGround = onGround
+        val prevY = y
+        vy = min(680f, vy + 1280f * dt)
+        y += vy * dt
+        onGround = false
+        for (s in solids) {
+            val horizOverlap = (x + footHalfW) > s.left && (x - footHalfW) < s.right
+            if (!horizOverlap) continue
+            if (vy >= 0f && prevY <= s.top + 14f && y >= s.top) {
+                val impact = vy
+                y = s.top
+                vy = 0f
+                onGround = true
+                if (!wasOnGround && impact > 220f) {
+                    val d = abs(listenerX - x)
+                    if (d < 780f) {
+                        val gain = ((1f - d / 780f) * 0.80f).coerceIn(0.08f, 0.80f)
+                        val pan = ((x - listenerX) / 420f).coerceIn(-1f, 1f)
+                        audio.playSfx("soldier_boot", gain, pan, 0.82f)
+                    }
+                }
+            }
+        }
     }
 
     private fun updateFlashlight(dt: Float) {
@@ -413,7 +455,9 @@ class SoldierAI(
             )
             return
         }
-        renderer.drawContactShadow(x, y + 2f, 68f, 15f, alpha = 0.52f)
+        if (onGround) {
+            renderer.drawContactShadow(x, y + 2f, 68f, 15f, alpha = 0.52f)
+        }
         val isAlert = state == SoldierState.ALERT
         renderer.drawSprite(
             tex = tex,

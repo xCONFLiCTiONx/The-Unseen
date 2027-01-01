@@ -47,7 +47,15 @@ class K9DogAI(
     var minChaseSpeed: Float = 210f
     var lowBlockerMaxX: Float = -9999f     // Optional crouch-duct X range where hound skids underneath!
     val animator = SpriteAnimator(sheetMeta)
-    private val rng = Random(id.hashCode())
+    private val rng = Random(id.hashCode() xor System.nanoTime().toInt())
+
+    // Randomized caged-dog vocalization queue (natural growl / bark / bark-bark / bark-bark-bark bursts!)
+    private enum class KennelCall { BARK, GROWL, SNARL }
+    private val kennelQueue = ArrayDeque<KennelCall>()
+    private var kennelNextNoteTimer: Float = 0f
+    private var kennelAlertLevel: Float = 0f
+    private var kennelLastVolScale: Float = 0.5f
+    private var kennelLastFierce: Boolean = false
 
     // Subtle red harness beacon + glowing eyes reflected faintly on floor!
     val beacon = LightSource(
@@ -66,7 +74,7 @@ class K9DogAI(
 
     companion object {
         const val MAX_AUDIBLE_DIST = 960f
-        const val KENNEL_MAX_DIST = 660f
+        const val KENNEL_MAX_DIST = 780f
         const val DOOR_BLOCKED_MAX_DIST = 660f
         const val DOOR_BLOCKED_MUFFLE = 0.65f
 
@@ -92,6 +100,8 @@ class K9DogAI(
     fun unleash(audio: AudioEngine, playerX: Float, playerY: Float = y) {
         if (released || isDead) return
         released = true
+        kennelQueue.clear()
+        kennelNextNoteTimer = 0f
         state = DogState.ALERT_BARK
         stateTimer = 0.34f
         facing = if (playerX >= x) 1f else -1f
@@ -171,18 +181,192 @@ class K9DogAI(
         when (state) {
             DogState.KENNEL_WAIT -> {
                 facing = if (dx >= 0f) 1f else -1f
-                if (dist < 420f && growlCooldown <= 0f) {
-                    growlCooldown = 2.0f + rng.nextFloat() * 1.4f
-                    val g = audioGain(dist)
-                    if (g > 0.001f) {
-                        if (dist < 260f) {
-                            audio.playDogBark(g, pan, fierce = false, ownerId = id, volumeScale = 0.78f)
-                        } else {
-                            audio.playDogGrowl(g, pan, ownerId = id, volumeScale = 0.72f)
-                        }
+                val isCamo = player.isCamouflaged || player.camoAmount >= 0.45f
+                val isRunning = abs(player.vx) > 190f
+                val isMoving = abs(player.vx) > 25f
+                val detectRange = when {
+                    isCamo && player.isCrouching -> 310f
+                    isCamo && isRunning -> 450f
+                    isCamo -> 360f
+                    isRunning -> 540f
+                    else -> 470f
+                }
+
+                // Target reaction intensity & volume strictly scaled by camo + posture + speed!
+                val targetVol: Float
+                val targetAlert: Float
+                val fierce: Boolean
+                when {
+                    isCamo && player.isCrouching -> {
+                        // Camouflaged + crouched: dog stays quiet (only occasional low muted growl/snuffle)
+                        targetVol = 0.28f + rng.nextFloat() * 0.14f
+                        targetAlert = 0.18f
+                        fierce = false
+                    }
+                    isCamo && isRunning -> {
+                        targetVol = 0.82f + rng.nextFloat() * 0.20f
+                        targetAlert = 0.62f
+                        fierce = true
+                    }
+                    isCamo -> {
+                        targetVol = 0.50f + rng.nextFloat() * 0.18f
+                        targetAlert = 0.36f
+                        fierce = false
+                    }
+                    player.isCrouching -> {
+                        // NOT camo'd AND crouching: noticeably LOUDER alerting barks & growls!
+                        targetVol = 1.08f + rng.nextFloat() * 0.20f
+                        targetAlert = 0.72f
+                        fierce = true
+                    }
+                    isRunning -> {
+                        // NOT camo'd + running past: loudest furious barking!
+                        targetVol = 1.62f + rng.nextFloat() * 0.18f
+                        targetAlert = 1.0f
+                        fierce = true
+                    }
+                    isMoving -> {
+                        // NOT camo'd + walking past: very loud reactive barking!
+                        targetVol = 1.38f + rng.nextFloat() * 0.20f
+                        targetAlert = 0.88f
+                        fierce = true
+                    }
+                    else -> {
+                        // NOT camo'd + standing in sight
+                        targetVol = 1.24f + rng.nextFloat() * 0.20f
+                        targetAlert = 0.80f
+                        fierce = true
                     }
                 }
-                animator.play(if (dist < 280f) "alert_bark" else "idle_growl")
+                kennelAlertLevel += (targetAlert - kennelAlertLevel) * min(1f, dt * 6f)
+
+                val inRange = !player.isDead && !player.isCaptured && dist < detectRange
+                if (inRange) {
+                    // React quickly if the player breaks camo or starts sprinting right past the cage!
+                    if (!isCamo && isRunning && growlCooldown > 0.25f) {
+                        growlCooldown = 0.08f + rng.nextFloat() * 0.16f
+                    } else if (!isCamo && growlCooldown > 0.75f && !player.isCrouching) {
+                        growlCooldown = 0.18f + rng.nextFloat() * 0.32f
+                    }
+                    // 1. Drain any active multi-bark / growl burst with irregular natural canine timing!
+                    if (kennelQueue.isNotEmpty()) {
+                        if (targetVol > kennelLastVolScale) {
+                            kennelLastVolScale = targetVol
+                            kennelLastFierce = fierce
+                        }
+                        kennelNextNoteTimer -= dt
+                        if (kennelNextNoteTimer <= 0f) {
+                            val call = kennelQueue.removeFirst()
+                            val g = audioGain(dist)
+                            if (g > 0.001f) {
+                                // Slightly vary loudness per bark inside the burst for realism
+                                val v = (kennelLastVolScale * (0.86f + rng.nextFloat() * 0.26f)).coerceIn(0.18f, 1.80f)
+                                when (call) {
+                                    KennelCall.BARK -> audio.playDogBark(
+                                        g, pan, fierce = kennelLastFierce,
+                                        ownerId = id, volumeScale = v, allowFrenzy = false
+                                    )
+                                    KennelCall.GROWL -> audio.playDogGrowl(
+                                        g, pan, ownerId = id,
+                                        volumeScale = (v * 1.18f).coerceIn(0.22f, 1.80f)
+                                    )
+                                    KennelCall.SNARL -> audio.playDogSnarl(
+                                        g, pan, ownerId = id,
+                                        volumeScale = (v * 1.12f).coerceIn(0.22f, 1.80f)
+                                    )
+                                }
+                            }
+                            if (kennelQueue.isNotEmpty()) {
+                                // Irregular natural gap between rapid barks (faster if furious, slightly longer after a growl)
+                                kennelNextNoteTimer = when (call) {
+                                    KennelCall.GROWL -> 0.28f + rng.nextFloat() * 0.28f
+                                    KennelCall.SNARL -> 0.34f + rng.nextFloat() * 0.30f
+                                    KennelCall.BARK -> if (kennelLastFierce) {
+                                        0.16f + rng.nextFloat() * 0.20f
+                                    } else {
+                                        0.24f + rng.nextFloat() * 0.26f
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // 2. Pick a brand new randomized pattern after a fully random quiet gap!
+                        growlCooldown -= dt
+                        if (growlCooldown <= 0f) {
+                            kennelLastVolScale = targetVol
+                            kennelLastFierce = fierce
+                            val roll = rng.nextFloat()
+                            when {
+                                // Camo + crouched: stay quiet — low growls / soft snuffle, rare single soft bark
+                                isCamo && player.isCrouching -> when {
+                                    roll < 0.62f -> kennelQueue.addLast(KennelCall.GROWL)
+                                    roll < 0.88f -> kennelQueue.addLast(KennelCall.SNARL)
+                                    else -> kennelQueue.addLast(KennelCall.BARK)
+                                }
+                                // Medium alertness (camo walking, or quieter moment)
+                                targetAlert < 0.66f -> when {
+                                    roll < 0.28f -> kennelQueue.addLast(KennelCall.GROWL)
+                                    roll < 0.50f -> kennelQueue.addLast(KennelCall.BARK)
+                                    roll < 0.76f -> {
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                    }
+                                    else -> {
+                                        kennelQueue.addLast(KennelCall.GROWL)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                    }
+                                }
+                                // High alertness (un-camo'd crouch/walk/run): full natural random mix!
+                                else -> when {
+                                    roll < 0.14f -> kennelQueue.addLast(KennelCall.GROWL)
+                                    roll < 0.22f -> kennelQueue.addLast(KennelCall.SNARL)
+                                    roll < 0.34f -> kennelQueue.addLast(KennelCall.BARK)
+                                    roll < 0.58f -> {
+                                        // Quick "bark bark"
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                    }
+                                    roll < 0.80f -> {
+                                        // Rapid "bark bark bark"
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                    }
+                                    roll < 0.92f -> {
+                                        // Menacing growl -> double bark
+                                        kennelQueue.addLast(KennelCall.GROWL)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                    }
+                                    else -> {
+                                        // Growl -> triple bark burst
+                                        kennelQueue.addLast(KennelCall.GROWL)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                        kennelQueue.addLast(KennelCall.BARK)
+                                    }
+                                }
+                            }
+                            kennelNextNoteTimer = 0f
+                            // Fully random irregular wait before the next burst!
+                            growlCooldown = when {
+                                isCamo && player.isCrouching -> 2.3f + rng.nextFloat() * 3.1f
+                                isCamo && !isRunning -> 1.6f + rng.nextFloat() * 2.4f
+                                isRunning && !isCamo -> 0.45f + rng.nextFloat() * 1.15f
+                                player.isCrouching && !isCamo -> 0.95f + rng.nextFloat() * 1.75f
+                                else -> 0.65f + rng.nextFloat() * 1.55f
+                            }
+                        }
+                    }
+                } else {
+                    kennelQueue.clear()
+                    // Re-arm quickly with random lead-in when player walks back into range
+                    if (growlCooldown > 0.65f) growlCooldown = 0.22f + rng.nextFloat() * 0.45f
+                }
+
+                // Visual state matches barking loudness (stays idle-growling when you sneak quietly in camo+crouch!)
+                val visualBark = inRange && ((kennelQueue.isNotEmpty() && !(isCamo && player.isCrouching)) || (!isCamo && dist < 340f))
+                animator.play(if (visualBark) "alert_bark" else "idle_growl")
             }
 
             DogState.PATROL -> {

@@ -173,12 +173,13 @@ class AudioEngine(private val context: Context) {
         pan: Float = 0f,
         fierce: Boolean = false,
         ownerId: String? = null,
-        volumeScale: Float = 1f
+        volumeScale: Float = 1f,
+        allowFrenzy: Boolean = true
     ) {
         if (dogBarkIds.isEmpty()) return
-        val useFrenzy = fierce && dogFrenzyId != 0 && rng.nextFloat() < 0.16f
+        val useFrenzy = allowFrenzy && fierce && dogFrenzyId != 0 && rng.nextFloat() < 0.16f
         val id = if (useFrenzy) dogFrenzyId else dogBarkIds[rng.nextInt(dogBarkIds.size)]
-        val rate = if (fierce) 0.92f + rng.nextFloat() * 0.16f else 0.88f + rng.nextFloat() * 0.14f
+        val rate = if (fierce) 0.90f + rng.nextFloat() * 0.22f else 0.86f + rng.nextFloat() * 0.18f
         playTrackedDogClip(id, gain, pan, priority = 2, rate = rate, clipBaseScale = 0.56f, volumeScale = volumeScale, ownerId = ownerId)
     }
 
