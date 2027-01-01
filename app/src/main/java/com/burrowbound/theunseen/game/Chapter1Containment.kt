@@ -271,7 +271,7 @@ class Chapter1Containment(
         // First aerial Watcher Search Drone sweeping above the lab floor!
         drones += SearchDroneAI("drone_lab_1", sx(1500f), sx(2120f), sx(1740f), 225f, 1f, droneMeta, phaseOffset = 0.4f)
 
-        outlets += ElectricalOutlet("outlet_z2_a", "OUTLET 3A", "Z2", sx(1455f), floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z2_a", "OUTLET 3A", "Z2", sx(1635f), floorY - 76f, floorY)
         outlets += ElectricalOutlet("outlet_z2_b", "OUTLET 3B", "Z2", sx(2265f), floorY - 76f, floorY)
         devices += ControllableDevice(
             id = "dev_z2_relay", label = "RELAY 03", kind = DeviceKind.RELAY_BEACON,
@@ -325,8 +325,9 @@ class Chapter1Containment(
 
         crates += PushableCrate("crate_1", sx(2750f), floorY - 56f)
         cameras += SecurityCameraAI("cam_sec_1", sx(3192f), ceilingY + 34f, 1.05f, 2.25f, phaseOffset = 1.4f, sweepSpeed = 0.78f)
-        lasers += LaserBeam("las_sec_1", sx(3110f), ceilingY + 6f, sx(3110f), floorY, cyclePeriodSec = 4.4f, onDurationSec = 1.7f, phaseOffsetSec = 0.0f)
-        lasers += LaserBeam("las_sec_2", sx(3270f), ceilingY + 6f, sx(3270f), floorY, cyclePeriodSec = 4.4f, onDurationSec = 1.7f, phaseOffsetSec = 0.6f)
+        // Floor-mounted cycling laser emitters: push crate_1 over an emitter to completely cap the beam, or cut power via BREAKER 04!
+        lasers += LaserBeam("las_sec_1", sx(3110f), floorY - 2f, sx(3110f), ceilingY + 6f, cyclePeriodSec = 4.4f, onDurationSec = 1.7f, phaseOffsetSec = 0.0f)
+        lasers += LaserBeam("las_sec_2", sx(3270f), floorY - 2f, sx(3270f), ceilingY + 6f, cyclePeriodSec = 4.4f, onDurationSec = 1.7f, phaseOffsetSec = 0.6f)
 
         props += PropVisual("ceiling_fixture", sx(3300f), ceilingY, 140f, 52f, layer = 0)
         lights += LightSource("l_sec_flood", sx(3370f), ceilingY + 42f, (Math.PI * 0.5).toFloat(), 0.74f, 490f, 1.05f, LightType.CEILING_CONE, r = 0.86f, g = 0.92f, b = 0.98f)
@@ -358,7 +359,7 @@ class Chapter1Containment(
         ladders += ClimbableLadder(sx(4675f), floorY - 196f, floorY)
         props += PropVisual("machinery_turbine", sx(4270f), floorY - 190f, 300f, 190f, layer = 0)
         hidingZones += HidingZone("hide_conduit_1", Rect2D(sx(4295f), floorY - 68f, 250f, 68f, blocksLight = false))
-        crates += PushableCrate("crate_conduit_1", sx(4045f), floorY - 56f)
+        crates += PushableCrate("crate_conduit_1", sx(3960f), floorY - 56f)
 
         voltRobots += VoltRobotAI("volt_z4_1", sx(4180f), sx(4660f), sx(4520f), floorY - 196f, -1f, voltMeta)
         voltRobots += VoltRobotAI("volt_z4_2", sx(4120f), sx(4760f), sx(4340f), floorY, 1f, voltMeta)

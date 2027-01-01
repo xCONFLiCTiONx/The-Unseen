@@ -40,7 +40,7 @@ SHEET_JSON = os.path.join(SPRITE_DIR, "alien_sheet.json")
 
 FRAME_SIZE = 256
 COLS = 8
-ROWS = 8
+ROWS = 9
 PREVIEWS_ONLY = ("--previews-only" in sys.argv)
 
 JOINTS = {
@@ -365,6 +365,8 @@ CLIPS = [
     ("hang",        50, 2,  4, True,  []),
     ("swim",        52, 6, 10, True,  []),
     ("captured",    58, 6, 10, False, []),
+    ("push_idle",   64, 2,  4, True,  []),
+    ("push",        66, 6, 10, True,  [1, 4]),
 ]
 
 
@@ -520,6 +522,43 @@ def apply_pose(arm, clip, t):
         set_pitch(arm, "UpperArm.R", 85 * t)
         set_pitch(arm, "Thigh.L", 32 * t)
         set_pitch(arm, "Thigh.R", -22 * t)
+    elif clip == "push_idle":
+        move_bone_w(arm, "Pelvis", (-0.10, 0.0, -0.056 + s * 0.005))
+        set_pitch(arm, "Pelvis", -24 - s * 1.2)
+        set_pitch(arm, "Spine", -14 - s * 1.8)
+        set_pitch(arm, "Neck", 12)
+        set_pitch(arm, "Head", 22 + s * 1.5)
+        set_pitch(arm, "UpperArm.L", 124 + s * 1.5)
+        set_pitch(arm, "Forearm.L", 22 - s * 1.5)
+        set_pitch(arm, "Hand.L", 58)
+        set_pitch(arm, "UpperArm.R", 114 - s * 1.5)
+        set_pitch(arm, "Forearm.R", 30 + s * 1.5)
+        set_pitch(arm, "Hand.R", 54)
+        set_pitch(arm, "Thigh.L", 44)
+        set_pitch(arm, "Shin.L", -46)
+        set_pitch(arm, "Foot.L", 24)
+        set_pitch(arm, "Thigh.R", 12)
+        set_pitch(arm, "Shin.R", -26)
+        set_pitch(arm, "Foot.R", 32)
+    elif clip == "push":
+        heave = 0.5 + 0.5 * c
+        move_bone_w(arm, "Pelvis", (-0.095 + c * 0.016, 0.0, -0.068 + abs(s) * 0.014))
+        set_pitch(arm, "Pelvis", -30 - heave * 5.0)
+        set_pitch(arm, "Spine", -16 - heave * 4.0)
+        set_pitch(arm, "Neck", 12 + heave * 2.0)
+        set_pitch(arm, "Head", 26 + heave * 3.0)
+        set_pitch(arm, "UpperArm.L", 132 + c * 3.5)
+        set_pitch(arm, "Forearm.L", 16 - c * 2.5)
+        set_pitch(arm, "Hand.L", 62)
+        set_pitch(arm, "UpperArm.R", 122 - c * 3.5)
+        set_pitch(arm, "Forearm.R", 24 + c * 2.5)
+        set_pitch(arm, "Hand.R", 58)
+        set_pitch(arm, "Thigh.L", 30 + s * 28.0)
+        set_pitch(arm, "Shin.L", -34 - max(0.0, -c) * 24.0)
+        set_pitch(arm, "Foot.L", 22 + s * 10.0)
+        set_pitch(arm, "Thigh.R", 30 - s * 28.0)
+        set_pitch(arm, "Shin.R", -34 - max(0.0, c) * 24.0)
+        set_pitch(arm, "Foot.R", 22 - s * 10.0)
 
     bpy.context.view_layer.update()
 

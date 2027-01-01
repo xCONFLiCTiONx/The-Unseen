@@ -177,14 +177,19 @@ data class LaserBeam(
         for (r in occluders) {
             if (!r.blocksLight || r.isOneWay) continue
             val t = segmentRectHitT(x1, y1, dx, dy, r)
-            if (t != null && t in 0.001f..bestT) {
+            if (t != null && t in 0f..bestT) {
                 bestT = t
             }
         }
         return Pair(x1 + dx * bestT, y1 + dy * bestT)
     }
 
+    /** True when a solid occluder (like a pushed steel crate) completely caps the laser emitter. */
+    fun isFullyBlocked(endX: Float, endY: Float): Boolean =
+        hypot(endX - x1, endY - y1) < 4f
+
     fun intersectsPlayer(col: Rect2D, endX: Float, endY: Float): Boolean {
+        if (isFullyBlocked(endX, endY)) return false
         // Inset player collider slightly for fair, crisp stealth hitbox
         val fair = Rect2D(col.x + 5f, col.y + 4f, max(4f, col.w - 10f), max(4f, col.h - 8f), blocksLight = false)
         val t = segmentRectHitT(x1, y1, endX - x1, endY - y1, fair)
@@ -336,7 +341,10 @@ data class PushableCrate(
     val w: Float = 56f,
     val h: Float = 56f
 ) {
+    /** Full solid box used for laser clipping and light/AI occlusion. */
     fun rect() = Rect2D(x, y, w, h, blocksLight = true)
+    /** Pass-through horizontally so players can walk through crates unless holding Action to grab & push; still standable on top. */
+    fun topPlatformRect() = Rect2D(x, y, w, h, blocksLight = true, isOneWay = true)
 }
 
 data class HidingZone(

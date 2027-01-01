@@ -866,12 +866,18 @@ class UnseenGLSurfaceView(
         }
         // --- CONTROL MODE: NORMAL ALIEN ---
         else {
+            val nearChamberNow = level.chambers.any { !it.released && it.isNear(player.x, player.y) }
+            val nearConsoleNow = level.devices.any {
+                it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y)
+            }
+            val nearOutletNow = level.outlets.any { it.isNear(player.x, player.y) }
             player.update(
                 dt, input, solids, level.crates, level.ladders,
                 level.hidingZones, level.switches, audio,
                 emitSound = { emittedSounds += it },
                 onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) },
-                onDust = { dx, dy, dirX, cnt, heavy -> atmosphere.emitFootDust(dx, dy, dirX, cnt, heavy) }
+                onDust = { dx, dy, dirX, cnt, heavy -> atmosphere.emitFootDust(dx, dy, dirX, cnt, heavy) },
+                blockCrateGrab = nearChamberNow || nearConsoleNow || nearOutletNow
             )
 
             if (input.interactPressed) {
@@ -1418,6 +1424,7 @@ class UnseenGLSurfaceView(
         }
         if (obsIdx >= 0) linkIdx = obsIdx
         player.cancelAutoMove()
+        player.grabbedCrateId = null
         player.vx = 0f
         if (player.camoAmount > 0f && player.camoEnergy < 0.999f) player.camoDepletedLock = true
         player.camoAmount = 0f
@@ -1498,6 +1505,7 @@ class UnseenGLSurfaceView(
     private fun beginOutletWarp(from: ElectricalOutlet, to: ElectricalOutlet) {
         if (from.id == to.id) return
         player.cancelAutoMove()
+        player.grabbedCrateId = null
         player.vx = 0f
         player.vy = 0f
         warpFromOutlet = from
@@ -2388,21 +2396,28 @@ class UnseenGLSurfaceView(
             if (maxX < cX - 80f || minX > cX + viewW + 80f) continue
 
             val isVert = abs(las.x2 - las.x1) < abs(las.y2 - las.y1)
+            val isFloorEmitter = isVert && las.y1 > las.y2
             val active = las.isActive(timeSec)
             val warn = las.warningAlpha(timeSec)
-            val hW = if (isVert) 18f else 10f
-            val hH = if (isVert) 10f else 18f
-            renderer.drawSolidRect(las.x1 - hW * 0.5f, las.y1 - hH * 0.5f, hW, hH, 0.22f, 0.25f, 0.28f)
-            renderer.drawSolidRect(las.x2 - hW * 0.5f, las.y2 - hH * 0.5f, hW, hH, 0.22f, 0.25f, 0.28f)
+            val hW = if (isVert) (if (isFloorEmitter) 30f else 18f) else 10f
+            val hH = if (isVert) (if (isFloorEmitter) 8f else 10f) else 18f
+            renderer.drawSolidRect(las.x1 - hW * 0.5f, las.y1 - hH * 0.5f + (if (isFloorEmitter) 2f else 0f), hW, hH, 0.24f, 0.27f, 0.30f)
+            renderer.drawSolidRect(las.x2 - 9f, las.y2 - 5f, 18f, 10f, 0.20f, 0.23f, 0.26f)
 
             if (las.enabled) {
-                val ledEm = if (active) 1.2f else if (warn > 0f) 0.85f * warn else 0.28f
-                renderer.drawSolidRect(las.x1 - 2.5f, las.y1 - 2.5f, 5f, 5f, 1f, 0.18f, 0.14f, 1f, ledEm, 0.12f * ledEm, 0.08f * ledEm)
+                val ledEm = if (active) 1.35f else if (warn > 0f) 0.9f * warn else 0.34f
+                renderer.drawSolidRect(las.x1 - 4f, las.y1 - 2f, 8f, 4f, 1f, 0.18f, 0.14f, 1f, ledEm, 0.12f * ledEm, 0.08f * ledEm)
             }
             if (!active && warn <= 0.01f) continue
 
             val (ex, ey) = las.clippedEnd(occluders)
             val shimmer = 0.90f + 0.10f * sin(timeSec * 48f + las.x1 * 0.1f)
+            if (las.isFullyBlocked(ex, ey)) {
+                val flare = if (active) shimmer else 0.5f * warn
+                renderer.drawSolidRect(las.x1 - 18f, las.y1 - 2f, 36f, 5f, 1f, 0.20f, 0.12f, 0.34f * flare, 0.90f * flare, 0.16f * flare, 0.08f * flare)
+                renderer.drawSolidRect(las.x1 - 6f, las.y1 - 1f, 12f, 3f, 1f, 0.90f, 0.80f, 0.92f * flare, 1.55f * flare, 0.45f * flare, 0.30f * flare)
+                continue
+            }
             if (!active && warn > 0.01f) {
                 val bx = min(las.x1, ex); val by = min(las.y1, ey)
                 val bw = if (isVert) 2f else max(2f, abs(ex - las.x1))
@@ -2925,6 +2940,21 @@ class UnseenGLSurfaceView(
 
             val nearChamber = level.chambers.any { !it.released && it.isNear(player.x, player.y) }
             val nearConsole = level.devices.any { it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y) }
+            val nearCrate = player.isPushingCrate || player.findGrabbableCrate(level.crates) != null
+            val useLbl = when {
+                nearChamber -> "RELEASE"
+                nearConsole -> "CONSOLE"
+                nearOutlet -> "WARP"
+                player.isPushingCrate -> "HOLD"
+                nearCrate -> "GRAB"
+                else -> "USE"
+            }
+            val useActive = nearChamber || nearOutlet || nearConsole || nearCrate
+            val useColor = when {
+                nearChamber -> Color.rgb(74, 240, 198)
+                player.isPushingCrate || (nearCrate && !nearOutlet && !nearConsole) -> Color.rgb(245, 178, 72)
+                else -> Color.rgb(96, 228, 255)
+            }
             val camoLbl = when {
                 player.isCamouflaged -> "BLENDED"
                 player.camoDepletedLock -> "CHARGE"
@@ -2934,7 +2964,7 @@ class UnseenGLSurfaceView(
             // Exact same gamepad diamond + shoulders!
             drawCircleActionBtn(c, btnACx, btnACy, btnFaceR, "JUMP", pressed = jumpHeld, active = false, iconType = 0, badge = "A")
             drawCircleActionBtn(c, btnBCx, btnBCy, btnFaceR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1, badge = "B")
-            drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, if (nearChamber) "RELEASE" else if (nearConsole) "CONSOLE" else if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearChamber || nearOutlet || nearConsole, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = if (nearChamber) Color.rgb(74, 240, 198) else Color.rgb(96, 228, 255), badge = "X")
+            drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, useLbl, pressed = useHeld || player.isPushingCrate, active = useActive, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = useColor, badge = "X")
             drawCircleActionBtn(c, btnYCx, btnYCy, btnFaceR, "LINK", pressed = false, active = nearConsole, iconType = 9, activeColor = Color.rgb(92, 226, 252), badge = "Y")
             drawCircleActionBtn(c, btnLbCx, btnLbCy, btnShR, camoLbl, pressed = camoHeld && !player.camoDepletedLock, active = player.camoAmount > 0.2f, iconType = 4, badge = "LB")
             // Adaptive Camouflage energy arc around BLEND button (amber while locked waiting for 100% recharge!)
@@ -3316,6 +3346,7 @@ class UnseenGLSurfaceView(
         input.crouch = crouchToggled
         input.run = false // STRICT hold-to-run: never toggled or auto-forced!
         input.camoHeld = false
+        input.interactHeld = false
 
         if (KeyEvent.KEYCODE_A in keysDown || KeyEvent.KEYCODE_DPAD_LEFT in keysDown) input.moveX -= 1f
         if (KeyEvent.KEYCODE_D in keysDown || KeyEvent.KEYCODE_DPAD_RIGHT in keysDown) input.moveX += 1f
@@ -3323,6 +3354,7 @@ class UnseenGLSurfaceView(
         if (KeyEvent.KEYCODE_S in keysDown || KeyEvent.KEYCODE_DPAD_DOWN in keysDown) { input.moveY += 1f; input.crouch = true }
         if (KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld) input.run = true
         if (controlMode == ControlMode.ALIEN && (KeyEvent.KEYCODE_Q in keysDown || KeyEvent.KEYCODE_C in keysDown || KeyEvent.KEYCODE_BUTTON_L1 in keysDown || KeyEvent.KEYCODE_BUTTON_L2 in keysDown || lTriggerHeld)) input.camoHeld = true
+        if (controlMode == ControlMode.ALIEN && (KeyEvent.KEYCODE_E in keysDown || KeyEvent.KEYCODE_BUTTON_X in keysDown || KeyEvent.KEYCODE_BUTTON_THUMBR in keysDown)) input.interactHeld = true
 
         // Hardware gamepad thumbstick/hat (radial deadzone already applied in handleGenericMotion)
         if (hypot(joyX, joyY) > 0.01f) {
@@ -3348,6 +3380,7 @@ class UnseenGLSurfaceView(
             } else if (controlMode == ControlMode.ALIEN) {
                 if (hypot(pt.x - btnRtCx, pt.y - btnRtCy) <= btnRtR * 1.25f) input.run = true
                 if (hypot(pt.x - btnLbCx, pt.y - btnLbCy) <= btnShR * 1.20f) input.camoHeld = true
+                if (hypot(pt.x - btnXCx, pt.y - btnXCy) <= btnFaceR * 1.15f) input.interactHeld = true
             }
         }
         input.moveX = input.moveX.coerceIn(-1f, 1f)

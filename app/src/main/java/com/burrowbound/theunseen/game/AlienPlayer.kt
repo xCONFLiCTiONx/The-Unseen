@@ -13,6 +13,7 @@ data class PlayerInput(
     var run: Boolean = false,
     var jumpPressed: Boolean = false,
     var interactPressed: Boolean = false,
+    var interactHeld: Boolean = false,
     var camoHeld: Boolean = false
 )
 
@@ -33,6 +34,13 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
     var isHidden: Boolean = false
     var isCaptured: Boolean = false
     var isDead: Boolean = false
+
+    // Hold Action near a steel crate to grab & push/pull it in a braced pushing stance!
+    var grabbedCrateId: String? = null
+    val isPushingCrate: Boolean get() = grabbedCrateId != null
+    private var pushMoving: Boolean = false
+    private val pushGrabOffset = 27f // Keeps baked flat palms pressed cleanly onto crate face!
+    private val pushH = 50f
 
     var visibility: Float = 0.04f
     var lightExposure: Float = 0f // 0..1 builds up when lingering in bright lights
@@ -59,12 +67,27 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
     val crouchH = 38f
 
     fun collider(): Rect2D {
-        val h = if (isCrouching) crouchH else standH
+        val h = when {
+            isPushingCrate -> pushH
+            isCrouching -> crouchH
+            else -> standH
+        }
         return Rect2D(x - standW * 0.5f, y - h, standW, h, blocksLight = false)
     }
 
     fun centerX(): Float = x
-    fun centerY(): Float = y - (if (isCrouching) crouchH else standH) * 0.5f
+    fun centerY(): Float = y - (when {
+        isPushingCrate -> pushH
+        isCrouching -> crouchH
+        else -> standH
+    }) * 0.5f
+
+    fun findGrabbableCrate(crates: List<PushableCrate>): PushableCrate? {
+        if (!onGround || isClimbing) return null
+        return crates
+            .filter { abs(x - (it.x + it.w * 0.5f)) <= it.w * 0.5f + 46f && abs(y - (it.y + it.h)) <= 24f }
+            .minByOrNull { abs(x - (it.x + it.w * 0.5f)) }
+    }
 
     fun cancelAutoMove() {
         moveTarget = null
@@ -84,6 +107,8 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         isHidden = false
         isCaptured = false
         isDead = false
+        grabbedCrateId = null
+        pushMoving = false
         lightExposure = 0f
         camoAmount = 0f
         camoEnergy = 1f
@@ -107,17 +132,26 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         audio: AudioEngine,
         emitSound: (SoundEvent) -> Unit,
         onAutoInteract: (ElectricalSwitch) -> Unit,
-        onDust: (Float, Float, Float, Int, Boolean) -> Unit = { _, _, _, _, _ -> }
+        onDust: (Float, Float, Float, Int, Boolean) -> Unit = { _, _, _, _, _ -> },
+        blockCrateGrab: Boolean = false
     ) {
         if (isCaptured || isDead) {
+            grabbedCrateId = null
+            pushMoving = false
             camoAmount = max(0f, camoAmount - dt * 4f)
             animator.play("captured")
             animator.update(dt)
             return
         }
 
+        // Release crate cleanly when Action is released, jumping, climbing, or blending
+        if (grabbedCrateId != null && (!input.interactHeld || !onGround || isClimbing || input.jumpPressed || input.camoHeld)) {
+            grabbedCrateId = null
+            pushMoving = false
+        }
+
         // Adaptive Camouflage (must fully recharge to 100% before activating again, even if holding button!)
-        val canBlend = onGround && !isClimbing && !camoDepletedLock && camoEnergy > 0.02f
+        val canBlend = onGround && !isClimbing && !isPushingCrate && !camoDepletedLock && camoEnergy > 0.02f
         val blendingActive = input.camoHeld && canBlend
         if (blendingActive) {
             if (!wasCamoHeld) {
@@ -276,29 +310,109 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             vy = -345f
         }
 
-        // Horizontal movement + crate pushing + wall collision
-        val prevX = x
-        x += vx * dt
-        val allSolids = solids + crates.map { it.rect() }
-        var col = collider()
-        scrapeTimer -= dt
-        for (c in crates) {
-            if (col.overlaps(c.rect()) && onGround && abs(vx) > 15f) {
-                val pushDir = if (vx > 0f) 1f else -1f
-                c.x += pushDir * 72f * dt
-                for (s in solids) {
-                    if (!s.isOneWay && c.rect().overlaps(s)) {
-                        c.x = if (pushDir > 0f) s.left - c.w else s.right
-                    }
+        // Try grabbing a nearby steel crate when Action is held (never overrides chamber/console/outlet!)
+        if (grabbedCrateId == null && input.interactHeld && !blockCrateGrab && onGround && !isClimbing && !blendingActive && !input.jumpPressed) {
+            val cand = findGrabbableCrate(crates)
+            if (cand != null) {
+                val ccx = cand.x + cand.w * 0.5f
+                val preferredSide = when {
+                    x < ccx - 8f -> -1f
+                    x > ccx + 8f -> 1f
+                    facing >= 0f -> -1f
+                    else -> 1f
                 }
-                if (scrapeTimer <= 0f) {
-                    emitSound(SoundEvent(c.x + c.w * 0.5f, c.y + c.h, 330f, 0.92f))
-                    audio.playSfx("crate_scrape", 0.6f)
-                    scrapeTimer = 0.45f
+                fun sideFits(side: Float): Boolean {
+                    val tx = if (side < 0f) cand.x - pushGrabOffset else cand.x + cand.w + pushGrabOffset
+                    val testCol = Rect2D(tx - standW * 0.5f, y - pushH, standW, pushH, blocksLight = false)
+                    return solids.none { !it.isOneWay && testCol.overlaps(it) }
+                }
+                val chosenSide = when {
+                    sideFits(preferredSide) -> preferredSide
+                    sideFits(-preferredSide) -> -preferredSide
+                    else -> 0f
+                }
+                if (chosenSide != 0f) {
+                    grabbedCrateId = cand.id
+                    x = if (chosenSide < 0f) cand.x - pushGrabOffset else cand.x + cand.w + pushGrabOffset
+                    facing = if (chosenSide < 0f) 1f else -1f
+                    vx = 0f
+                    isCrouching = false
+                    isHidden = false
+                    pushMoving = false
+                    cancelAutoMove()
+                    audio.playSfx("switch_throw", 0.30f, 0f, 0.72f)
                 }
             }
         }
-        col = collider()
+
+        // Grabbed steel crate pushing/pulling mode (braced stance locked toward crate!)
+        val activeCrate = grabbedCrateId?.let { id -> crates.firstOrNull { it.id == id } }
+        if (activeCrate != null) {
+            val crateOnLeftSide = x <= activeCrate.x + activeCrate.w * 0.5f
+            facing = if (crateOnLeftSide) 1f else -1f
+            isClimbing = false
+            isCrouching = false
+            isHidden = false
+            cancelAutoMove()
+
+            val pushVx = effMoveX * 88f
+            val prevCrateX = activeCrate.x
+            var desiredDx = pushVx * dt
+            if (abs(desiredDx) > 0.0001f) {
+                val testCrateX = activeCrate.x + desiredDx
+                val crateCol = Rect2D(testCrateX, activeCrate.y, activeCrate.w, activeCrate.h, blocksLight = true)
+                for (s in solids) {
+                    if (s.isOneWay) continue
+                    if (crateCol.overlaps(s)) {
+                        desiredDx = if (desiredDx > 0f) {
+                            min(desiredDx, (s.left - activeCrate.w) - activeCrate.x)
+                        } else {
+                            max(desiredDx, s.right - activeCrate.x)
+                        }
+                    }
+                }
+                val testPlayerX = (if (crateOnLeftSide) (activeCrate.x + desiredDx) - pushGrabOffset else (activeCrate.x + desiredDx + activeCrate.w) + pushGrabOffset)
+                val playerCol = Rect2D(testPlayerX - standW * 0.5f, y - pushH, standW, pushH, blocksLight = false)
+                for (s in solids) {
+                    if (s.isOneWay) continue
+                    if (playerCol.overlaps(s)) {
+                        desiredDx = 0f
+                        break
+                    }
+                }
+                activeCrate.x += desiredDx
+            }
+            x = if (crateOnLeftSide) activeCrate.x - pushGrabOffset else activeCrate.x + activeCrate.w + pushGrabOffset
+            vx = (activeCrate.x - prevCrateX) / max(0.0001f, dt)
+            vy = 0f
+            onGround = true
+            pushMoving = abs(activeCrate.x - prevCrateX) > 0.08f
+            scrapeTimer -= dt
+            if (pushMoving && scrapeTimer <= 0f) {
+                emitSound(SoundEvent(activeCrate.x + activeCrate.w * 0.5f, activeCrate.y + activeCrate.h, 330f, 0.92f))
+                audio.playSfx("crate_scrape", 0.62f)
+                onDust(x, y, -sign(vx), 2, false)
+                scrapeTimer = 0.42f
+            }
+
+            val clip = if (pushMoving) "push" else "push_idle"
+            animator.play(clip)
+            val pullReverse = pushMoving && (vx * facing < 0f)
+            val animDt = if (pullReverse) -dt else dt
+            if (animator.update(animDt) && pushMoving) {
+                audio.playSfx("alien_step", 0.34f, 0f, 0.92f)
+            }
+            return
+        } else {
+            grabbedCrateId = null
+            pushMoving = false
+        }
+
+        // Horizontal movement + wall collision (ungrabbed crates are pass-through horizontally; standable on top via one-way!)
+        val prevX = x
+        x += vx * dt
+        val allSolids = solids + crates.map { it.topPlatformRect() }
+        var col = collider()
         var hitWall = false
         for (s in allSolids) {
             if (s.isOneWay) continue

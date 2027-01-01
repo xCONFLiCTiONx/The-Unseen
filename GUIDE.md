@@ -25,7 +25,7 @@ Escape **Area 1051** across the 8 seamless rooms of **Chapter 1**:
 - **Cover & Crouching:** Toggle **DUCK** behind consoles, machinery racks, boulders, barriers, trucks, or barrels. Being crouched inside a hiding zone hides you completely from distant threats and camera cones.
 - **Adaptive Camouflage (`BLEND`):** Hold `BLEND` (`LB` / `LT` / `Q` / `C`) while grounded to bend light around yourself.
   - **Important:** Once you release `BLEND` or run out of energy, it **locks until it recharges back to 100%** (amber ring around the button). Time your blends deliberately.
-- **Cycling Lasers:** Lasers flicker dimly just before turning back on. Use pushed steel crates or power breakers/relays to block or disable them.
+- **Cycling Lasers & Steel Crates:** Lasers flicker dimly just before turning back on. You can walk freely right through steel crates, or **hold Action (`X` / `□` / `R3` / `E`)** beside one to grab it in a pushing stance and push/pull it—sliding a crate over a floor laser emitter caps the entire beam (or cut power via breakers/relays).
 
 ### Neural Link & Device Possession (`LINK` / `Y` / `△` / `F` / `Tab`)
 While linked, your alien body crouches **exposed** in concentration (**you cannot blend or hide while linked or piloting a robot** — if an enemy spots your body, you die!) and the camera focuses on the linked device. Every button stays in the exact same gamepad slot across all devices, cameras, drones, and robots:
