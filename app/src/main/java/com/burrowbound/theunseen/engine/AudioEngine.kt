@@ -42,6 +42,7 @@ class AudioEngine(private val context: Context) {
     @Volatile private var targetTension: Float = 0f
     @Volatile private var targetPursuit: Float = 0f
     @Volatile private var targetProximity: Float = 0f
+    @Volatile private var targetOutdoorMix: Float = 0f
     @Volatile private var silenceTimer: Float = 0f
     @Volatile private var running: Boolean = false
     @Volatile private var paused: Boolean = false
@@ -80,7 +81,8 @@ class AudioEngine(private val context: Context) {
         ALIEN_LAND, ALIEN_CRAWL, ALIEN_STEP, SOLDIER_RADIO, SOLDIER_BOOT,
         CAMO_ON, GUNSHOT, DOOR_SLAM, FENCE_RATTLE, ELECTRIC_ARC,
         LINK_ENTER, LINK_EXIT, LURE_PING, OVERHEAT_WARN, EXPLOSION,
-        WARP_ZIP, UNLOCK_CHIME, ROBOT_STEP
+        WARP_ZIP, UNLOCK_CHIME, ROBOT_STEP,
+        ROBOT_CHATTER_IDLE, ROBOT_CHATTER_ACK, ROBOT_CHATTER_QUERY
     }
 
     init {
@@ -376,10 +378,11 @@ class AudioEngine(private val context: Context) {
         }
     }
 
-    fun updateDynamicMix(dt: Float, tension: Float, pursuit: Float, proximity: Float = 0f) {
+    fun updateDynamicMix(dt: Float, tension: Float, pursuit: Float, proximity: Float = 0f, outdoorMix: Float = 0f) {
         targetTension = tension.coerceIn(0f, 1f)
         targetPursuit = pursuit.coerceIn(0f, 1f)
         targetProximity = proximity.coerceIn(0f, 1f)
+        targetOutdoorMix = outdoorMix.coerceIn(0f, 1f)
         if (silenceTimer > 0f) {
             silenceTimer = max(0f, silenceTimer - dt)
         }
@@ -428,6 +431,9 @@ class AudioEngine(private val context: Context) {
             "warp_zip" -> SfxType.WARP_ZIP
             "unlock_chime" -> SfxType.UNLOCK_CHIME
             "robot_step" -> SfxType.ROBOT_STEP
+            "robot_chatter_idle" -> SfxType.ROBOT_CHATTER_IDLE
+            "robot_chatter_ack" -> SfxType.ROBOT_CHATTER_ACK
+            "robot_chatter_query" -> SfxType.ROBOT_CHATTER_QUERY
             else -> return
         }
         if (sfxQueue.size < 24) {
@@ -510,8 +516,13 @@ class AudioEngine(private val context: Context) {
         var smoothTension = 0f
         var smoothPursuit = 0f
         var smoothProx = 0f
+        var smoothOutdoor = 0f
         var smoothDuck = 1f
         var hbCyclePhase = 0f
+        var rainLpL = 0f
+        var rainHpL = 0f
+        var rainLpR = 0f
+        var rainHpR = 0f
 
         // Drone & alien pad phases
         var pSub1 = 0f
@@ -584,6 +595,9 @@ class AudioEngine(private val context: Context) {
                     SfxType.WARP_ZIP -> 0.46f
                     SfxType.UNLOCK_CHIME -> 0.36f
                     SfxType.ROBOT_STEP -> 0.14f
+                    SfxType.ROBOT_CHATTER_IDLE -> 0.62f
+                    SfxType.ROBOT_CHATTER_ACK -> 0.38f
+                    SfxType.ROBOT_CHATTER_QUERY -> 0.50f
                 }
             }
 
@@ -600,6 +614,7 @@ class AudioEngine(private val context: Context) {
                 smoothTension += (targetTension - smoothTension) * 0.0004f
                 smoothPursuit += (targetPursuit - smoothPursuit) * 0.0008f
                 smoothProx += (targetProximity - smoothProx) * 0.0005f
+                smoothOutdoor += (targetOutdoorMix - smoothOutdoor) * 0.0003f
                 smoothDuck += (duckTarget - smoothDuck) * 0.0012f
 
                 // Fast xorshift white noise [-1, 1]
@@ -743,7 +758,25 @@ class AudioEngine(private val context: Context) {
                         v.type == SfxType.GUNSHOT || v.type == SfxType.EXPLOSION || v.type == SfxType.LURE_PING) {
                         sendL += vl * 0.65f
                         sendR += vr * 0.65f
+                    } else if (v.type == SfxType.ROBOT_CHATTER_IDLE || v.type == SfxType.ROBOT_CHATTER_ACK || v.type == SfxType.ROBOT_CHATTER_QUERY) {
+                        sendL += vl * 0.36f
+                        sendR += vr * 0.36f
                     }
+                }
+
+                // Gentle ambient exterior rain hiss (fades in smoothly past airlock)
+                var rainL = 0f
+                var rainR = 0f
+                if (smoothOutdoor > 0.01f) {
+                    val w2 = (((rngState ushr 7) xor rngState) and 0xFFFF) / 32768f - 1f
+                    rainLpL += (white - rainLpL) * 0.24f
+                    rainHpL += (rainLpL - rainHpL) * 0.025f
+                    rainLpR += (w2 - rainLpR) * 0.24f
+                    rainHpR += (rainLpR - rainHpR) * 0.025f
+                    val gust = 0.80f + 0.20f * sin(t * 0.37f)
+                    val rGain = 0.14f * smoothOutdoor * gust * aVol
+                    rainL = (rainLpL - rainHpL) * rGain
+                    rainR = (rainLpR - rainHpR) * rGain
                 }
 
                 // -------------------------------------------------------------
@@ -759,9 +792,9 @@ class AudioEngine(private val context: Context) {
                 dIdxL = (dIdxL + 1) % delayLenL
                 dIdxR = (dIdxR + 1) % delayLenR
 
-                // Blend crisp foley SFX + cavern ping-pong echo + subtle living heartbeat/pursuit tension!
-                val rawL = (sfxL * sVol * 0.88f + dOutL * sVol * 0.50f + musicL * sVol * 0.46f * smoothDuck) * mVol * 0.94f
-                val rawR = (sfxR * sVol * 0.88f + dOutR * sVol * 0.50f + musicR * sVol * 0.46f * smoothDuck) * mVol * 0.94f
+                // Blend crisp foley SFX + cavern ping-pong echo + subtle living heartbeat/pursuit tension + exterior rain!
+                val rawL = (sfxL * sVol * 0.88f + dOutL * sVol * 0.50f + musicL * sVol * 0.46f * smoothDuck + rainL) * mVol * 0.94f
+                val rawR = (sfxR * sVol * 0.88f + dOutR * sVol * 0.50f + musicR * sVol * 0.46f * smoothDuck + rainR) * mVol * 0.94f
                 val outL = rawL / (1f + abs(rawL) * 0.65f)
                 val outR = rawR / (1f + abs(rawR) * 0.65f)
 
@@ -961,6 +994,67 @@ class AudioEngine(private val context: Context) {
                 val servo = sin(v.phase * twoPi * 2.2f) * exp(-u * 12f) * 0.24f
                 val clink = white * exp(-u * 22f) * 0.28f
                 servo + clink
+            }
+            SfxType.ROBOT_CHATTER_IDLE -> {
+                // Calm 3-syllable muffled vocoder telemetry murmur ("all clear" cadence, Abe's Exoddus feel)
+                val sylEnv = when {
+                    u in 0.04f..0.28f -> sin(((u - 0.04f) / 0.24f) * Math.PI.toFloat())
+                    u in 0.34f..0.58f -> sin(((u - 0.34f) / 0.24f) * Math.PI.toFloat()) * 0.88f
+                    u in 0.65f..0.90f -> sin(((u - 0.65f) / 0.25f) * Math.PI.toFloat()) * 0.72f
+                    else -> 0f
+                }
+                val basePitch = when {
+                    u < 0.31f -> 235f - (u / 0.31f) * 35f
+                    u < 0.62f -> 265f - ((u - 0.31f) / 0.31f) * 55f
+                    else -> 198f - ((u - 0.62f) / 0.38f) * 38f
+                } * v.rate
+                val formantF = when {
+                    u < 0.31f -> 620f
+                    u < 0.62f -> 490f
+                    else -> 390f
+                } * v.rate
+                v.phase = (v.phase + basePitch * invSr) % 1f
+                v.phase2 = (v.phase2 + formantF * invSr) % 1f
+                // Soft buzzy robotic carrier amplitude-modulated by formant & gently muffled through commlink LP
+                val carrier = sin(v.phase * twoPi) * 0.55f + sin(v.phase * twoPi * 2f) * 0.28f + sin(v.phase * twoPi * 3f) * 0.14f
+                val formant = 0.55f + 0.45f * sin(v.phase2 * twoPi)
+                val raw = carrier * formant * sylEnv
+                v.lpState += (raw - v.lpState) * 0.26f
+                val squelch = if (u < 0.035f || u > 0.94f) white * 0.09f * (1f - abs(u - 0.5f) * 1.9f).coerceAtLeast(0f) else 0f
+                (v.lpState * 0.36f + squelch)
+            }
+            SfxType.ROBOT_CHATTER_ACK -> {
+                // Brief quiet 2-tone muted acknowledgement chirp (robot-to-robot response)
+                val sylEnv = when {
+                    u in 0.05f..0.40f -> sin(((u - 0.05f) / 0.35f) * Math.PI.toFloat())
+                    u in 0.50f..0.88f -> sin(((u - 0.50f) / 0.38f) * Math.PI.toFloat()) * 0.85f
+                    else -> 0f
+                }
+                val pitch = (if (u < 0.45f) 250f else 210f) * v.rate
+                val formantF = (if (u < 0.45f) 540f else 430f) * v.rate
+                v.phase = (v.phase + pitch * invSr) % 1f
+                v.phase2 = (v.phase2 + formantF * invSr) % 1f
+                val carrier = sin(v.phase * twoPi) * 0.58f + sin(v.phase * twoPi * 2f) * 0.26f
+                val raw = carrier * (0.55f + 0.45f * sin(v.phase2 * twoPi)) * sylEnv
+                v.lpState += (raw - v.lpState) * 0.24f
+                v.lpState * 0.34f
+            }
+            SfxType.ROBOT_CHATTER_QUERY -> {
+                // Subtle curious 2-syllable rising inflection on suspicion/investigate
+                val sylEnv = when {
+                    u in 0.04f..0.34f -> sin(((u - 0.04f) / 0.30f) * Math.PI.toFloat())
+                    u in 0.42f..0.86f -> sin(((u - 0.42f) / 0.44f) * Math.PI.toFloat())
+                    else -> 0f
+                }
+                val pitch = (if (u < 0.38f) 215f + u * 80f else 235f + (u - 0.38f) * 195f) * v.rate
+                val formantF = (if (u < 0.38f) 460f else 690f) * v.rate
+                v.phase = (v.phase + pitch * invSr) % 1f
+                v.phase2 = (v.phase2 + formantF * invSr) % 1f
+                val carrier = sin(v.phase * twoPi) * 0.52f + sin(v.phase * twoPi * 2f) * 0.30f + sin(v.phase * twoPi * 3f) * 0.12f
+                val raw = carrier * (0.50f + 0.50f * sin(v.phase2 * twoPi)) * sylEnv
+                v.lpState += (raw - v.lpState) * 0.28f
+                val click = if (u < 0.03f) white * 0.08f else 0f
+                v.lpState * 0.35f + click
             }
         }
     }

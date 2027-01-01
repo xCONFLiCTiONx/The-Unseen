@@ -309,7 +309,23 @@ class Renderer2D(context: Context) {
         ambientB: Float = 0.180f,
         lightning: Float = 0f,
         closeCall: Float = 0f,
-        linkMix: Float = 0f
+        linkMix: Float = 0f,
+        floorUvY: Float = 0.17f,
+        outBlend: Float = 0f,
+        blackoutMix: Float = 0f,
+        glitch: Float = 0f,
+        motionBlurX: Float = 0f,
+        motionBlurY: Float = 0f,
+        camoCenterX: Float = 0.5f,
+        camoCenterY: Float = 0.5f,
+        camoAmount: Float = 0f,
+        waveCenterX: Float = 0.5f,
+        waveCenterY: Float = 0.5f,
+        waveProgress: Float = 0f,
+        waveStrength: Float = 0f,
+        waveR: Float = 0.24f,
+        waveG: Float = 0.90f,
+        waveB: Float = 1.0f
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, screenW, screenH)
@@ -333,6 +349,17 @@ class Renderer2D(context: Context) {
         compositeShader.setFloat("uBrightness", brightness)
         compositeShader.setFloat("uDanger", danger)
         compositeShader.setFloat("uFade", fade)
+        compositeShader.setFloat("uFloorY", floorUvY)
+        compositeShader.setFloat("uOutBlend", outBlend)
+        compositeShader.setFloat("uBlackoutMix", blackoutMix)
+        compositeShader.setFloat("uGlitch", glitch)
+        compositeShader.setVec2("uMotionBlur", motionBlurX, motionBlurY)
+        compositeShader.setVec2("uCamoCenter", camoCenterX, camoCenterY)
+        compositeShader.setFloat("uCamoAmount", camoAmount)
+        compositeShader.setVec2("uWaveCenter", waveCenterX, waveCenterY)
+        compositeShader.setFloat("uWaveProgress", waveProgress)
+        compositeShader.setFloat("uWaveStrength", waveStrength)
+        compositeShader.setVec3("uWaveColor", waveR, waveG, waveB)
 
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadVbo)
         GLES30.glEnableVertexAttribArray(0)

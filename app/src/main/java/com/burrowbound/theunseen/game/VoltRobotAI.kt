@@ -41,6 +41,10 @@ class VoltRobotAI(
     var overheating: Boolean = false
     var overheatTimer: Float = 0f
     val overheatDuration: Float = 1.15f
+    var pendingQueryChatter: Boolean = false
+    var pendingStepDust: Boolean = false
+    var pendingLandDust: Boolean = false
+    val voicePitchOffset: Float = 0.88f + ((id.hashCode() and 0xFF) / 255f) * 0.24f
 
     private var aimTimer: Float = 0.42f
     private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
@@ -99,11 +103,13 @@ class VoltRobotAI(
         if (isDead || isPossessed || rebootTimer > 0f) return
         val d = hypot(ev.x - x, ev.y - y)
         if (d <= ev.radius && state != SoldierState.ALERT) {
+            val wasCalm = (state == SoldierState.IDLE || state == SoldierState.PATROL)
             investigateX = ev.x.coerceIn(patrolMinX - 280f, patrolMaxX + 280f)
             suspicion = min(1f, suspicion + ev.intensity * 0.60f)
             facing = if (investigateX >= x) 1f else -1f
             state = SoldierState.INVESTIGATE
             stateTimer = 5.5f
+            if (wasCalm) pendingQueryChatter = true
         }
     }
 
@@ -184,6 +190,7 @@ class VoltRobotAI(
         animator.play(clip)
         if (animator.update(dt) && moving) {
             audio.playSfx("robot_step", 0.42f, 0f, if (runHeld) 1.15f else 0.96f)
+            pendingStepDust = true
         }
 
         headlamp.enabled = true
@@ -262,6 +269,7 @@ class VoltRobotAI(
                         state = SoldierState.ALERT
                         stateTimer = 5.5f
                     } else if (suspicion >= 0.25f && state != SoldierState.ALERT) {
+                        if (state == SoldierState.IDLE || state == SoldierState.PATROL) pendingQueryChatter = true
                         state = SoldierState.INVESTIGATE
                         stateTimer = 4.8f
                     }
@@ -363,6 +371,7 @@ class VoltRobotAI(
         }
         animator.play(clip)
         if (animator.update(dt) && moveSpeed > 10f) {
+            pendingStepDust = true
             val dToPlayer = abs(player.x - x)
             if (dToPlayer < 760f) {
                 val gain = ((1f - dToPlayer / 760f) * 0.65f).coerceIn(0.05f, 0.65f)
@@ -397,6 +406,7 @@ class VoltRobotAI(
                 vy = 0f
                 onGround = true
                 if (!wasOnGround && impact > 220f) {
+                    pendingLandDust = true
                     if (listenerX == null) {
                         audio.playSfx("robot_step", 0.85f, 0f, 0.78f)
                     } else {

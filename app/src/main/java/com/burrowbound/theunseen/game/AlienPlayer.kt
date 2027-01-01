@@ -106,7 +106,8 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         switches: List<ElectricalSwitch>,
         audio: AudioEngine,
         emitSound: (SoundEvent) -> Unit,
-        onAutoInteract: (ElectricalSwitch) -> Unit
+        onAutoInteract: (ElectricalSwitch) -> Unit,
+        onDust: (Float, Float, Float, Int, Boolean) -> Unit = { _, _, _, _, _ -> }
     ) {
         if (isCaptured || isDead) {
             camoAmount = max(0f, camoAmount - dt * 4f)
@@ -345,6 +346,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
                     if (!wasOnGround && impact > 260f) {
                         audio.playSfx("alien_land", 0.72f)
                         emitSound(SoundEvent(x, y, 230f, 0.68f))
+                        onDust(x, y, 0f, 6, true)
                     }
                 } else if (vy < 0f) {
                     y = s.bottom + (if (isCrouching) crouchH else standH)
@@ -394,10 +396,12 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
                 "run" -> {
                     audio.playSfx("alien_step", 0.68f, 0f, 1.08f)
                     emitSound(SoundEvent(x, y, 300f, 0.85f))
+                    onDust(x, y, vx.coerceIn(-1f, 1f), 4, false)
                 }
                 "walk" -> {
                     audio.playSfx("alien_step", 0.35f)
                     emitSound(SoundEvent(x, y, 115f, 0.30f))
+                    onDust(x, y, vx.coerceIn(-1f, 1f), 2, false)
                 }
             }
         }

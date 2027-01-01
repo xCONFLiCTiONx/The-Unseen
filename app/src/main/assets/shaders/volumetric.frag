@@ -54,15 +54,15 @@ void main() {
     // Gentle source aperture softness near fixture apex
     float nearFade = smoothstep(0.0, 26.0, dist);
 
-    // Dual-layer swirling subterranean/storm mist inside light beams
-    float fog1 = fbm(vWorldPos * 0.011 + vec2(uTime * 0.14, -uTime * 0.06));
-    float fog2 = fbm(vWorldPos * 0.024 + vec2(-uTime * 0.08, uTime * 0.05) + vec2(7.3, 19.1));
-    float haze = 0.42 + 0.58 * (fog1 * 0.62 + fog2 * 0.38);
+    // Dual-layer swirling subterranean/storm mist inside light beams (stronger INSIDE-style density)
+    float fog1 = fbm(vWorldPos * 0.010 + vec2(uTime * 0.13, -uTime * 0.05));
+    float fog2 = fbm(vWorldPos * 0.022 + vec2(-uTime * 0.09, uTime * 0.06) + vec2(7.3, 19.1));
+    float haze = 0.46 + 0.62 * (fog1 * 0.60 + fog2 * 0.40);
 
     // Suspended airborne dust glints catching the beam
     float sparkle = noise(vWorldPos * 0.17 + vec2(uTime * 0.42, -uTime * 0.28));
-    float glint = smoothstep(0.84, 0.98, sparkle) * 0.48;
+    float glint = smoothstep(0.80, 0.97, sparkle) * 0.62;
 
-    float alpha = uLightIntensity * distAtten * angAtten * (0.35 + 0.65 * nearFade) * (haze * 0.26 + glint * 0.14);
+    float alpha = uLightIntensity * distAtten * angAtten * (0.36 + 0.64 * nearFade) * (haze * 0.30 + glint * 0.16);
     oVol = vec4(uLightColor * alpha, 1.0);
 }

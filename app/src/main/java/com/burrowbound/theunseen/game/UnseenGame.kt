@@ -127,6 +127,11 @@ class UnseenGLSurfaceView(
     private var closeCallFlash = 0f
     private var alarmTimer = 7f
     private var dripTimer = 3f
+    private var robotChatterTimer = 5.5f
+    private var robotChatterCooldown = 0f
+    private var pendingReplyRobotId: String? = null
+    private var pendingReplyTimer = 0f
+    private var robotArcTimer = 1.6f
     private var deathFade = 0f
     private var chapterFade = 0f
     private var dangerLevel = 0f
@@ -343,7 +348,8 @@ class UnseenGLSurfaceView(
                 camY = 62f + sin(timeSec * 0.55f) * 3f
             }
             atmosphere.update(rawDt, timeSec, camX, viewW, player.x, player.y, 0f, level.soldiers)
-            audio.updateDynamicMix(rawDt, 0f, 0f)
+            val menuOutBlend = ((camX + viewW * 0.5f - (level.exteriorStartX - 280f)) / 560f).coerceIn(0f, 1f)
+            audio.updateDynamicMix(rawDt, 0f, 0f, 0f, menuOutBlend)
         }
 
         val solids = level.allSolids()
@@ -361,7 +367,7 @@ class UnseenGLSurfaceView(
 
         // 2. Real-Time Shadow-Cast Normal-Mapped Lighting + Volumetric Haze Pass
         renderer.renderLightsAndVolumetrics(lights, solids, cX, viewW, timeSec)
-        atmosphere.renderVolumetricAtmosphere(renderer, cX, viewW, timeSec)
+        atmosphere.renderVolumetricAtmosphere(renderer, cX, viewW, timeSec, lights, cY, viewH)
         if (player.camoAmount > 0.02f || tracerShots.isNotEmpty() || explosions.isNotEmpty() || controlMode == ControlMode.OUTLET_WARP || controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS || level.chambers.isNotEmpty()) {
             renderer.beginVolumetricParticles()
             for (ch in level.chambers) {
@@ -735,7 +741,8 @@ class UnseenGLSurfaceView(
                 dt, input, solids, level.crates, level.ladders,
                 level.hidingZones, level.switches, audio,
                 emitSound = { emittedSounds += it },
-                onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
+                onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) },
+                onDust = { dx, dy, dirX, cnt, heavy -> atmosphere.emitFootDust(dx, dy, dirX, cnt, heavy) }
             )
 
             if (input.interactPressed) {
@@ -963,7 +970,18 @@ class UnseenGLSurfaceView(
 
         // Volt Robots (patrolling back & forth, electrocute alien, possessable!)
         for (vr in level.voltRobots) {
-            if (vr.isPossessed) continue
+            if (vr.isPossessed) {
+                if (vr.pendingStepDust) {
+                    vr.pendingStepDust = false
+                    atmosphere.emitFootDust(vr.x, vr.y, vr.facing, count = 3, heavy = false)
+                }
+                if (vr.pendingLandDust) {
+                    vr.pendingLandDust = false
+                    atmosphere.emitFootDust(vr.x, vr.y, 0f, count = 8, heavy = true)
+                    shakeAmt = max(shakeAmt, 4.5f)
+                }
+                continue
+            }
             val wasAlert = vr.state == SoldierState.ALERT
             for (ev in emittedSounds) vr.hearSound(ev)
             if (alienVulnerable) {
@@ -994,6 +1012,16 @@ class UnseenGLSurfaceView(
                     vr.updateAI(dt, dummySafePlayer, solids, audio, {}, { _, _, _, _ -> })
                 }
             }
+            if (vr.pendingStepDust) {
+                vr.pendingStepDust = false
+                if (vr.x in (camX - 80f)..(camX + viewW + 80f)) {
+                    atmosphere.emitFootDust(vr.x, vr.y, vr.facing, count = 2, heavy = false)
+                }
+            }
+            if (vr.pendingLandDust) {
+                vr.pendingLandDust = false
+                atmosphere.emitFootDust(vr.x, vr.y, 0f, count = 7, heavy = true)
+            }
             if (!wasAlert && vr.state == SoldierState.ALERT) {
                 progression.recordDetection(currentRoomId())
             }
@@ -1004,6 +1032,7 @@ class UnseenGLSurfaceView(
                 if (vr.state == SoldierState.ALERT) maxPursuit = 1f
             }
         }
+        updateRobotAmbientLife(dt)
 
         // Heavy Containment Enforcers
         for (h in level.heavies) {
@@ -1050,7 +1079,8 @@ class UnseenGLSurfaceView(
         }
 
         dangerLevel += (max(maxTension, maxPursuit) - dangerLevel) * min(1f, dt * 4f)
-        audio.updateDynamicMix(dt, maxTension, maxPursuit, maxProximity)
+        val outMix = ((camX + viewW * 0.5f - (level.exteriorStartX - 280f)) / 560f).coerceIn(0f, 1f)
+        audio.updateDynamicMix(dt, maxTension, maxPursuit, maxProximity, outMix)
 
         // Checkpoints
         for (cp in level.checkpoints) {
@@ -1629,6 +1659,93 @@ class UnseenGLSurfaceView(
         }
     }
 
+    /**
+     * Subtle ambient robot communication ("Abe's Exoddus"-style muffled vocoder murmurs,
+     * sparse call-and-response between nearby units, and occasional Tesla prong micro-sparks).
+     * Audio only — zero visual text or speech icons.
+     */
+    private fun updateRobotAmbientLife(dt: Float) {
+        robotChatterCooldown = max(0f, robotChatterCooldown - dt)
+        robotChatterTimer -= dt
+        robotArcTimer -= dt
+
+        val listenerX = if (controlMode == ControlMode.ROBOT_POSSESS && possessedRobot != null) possessedRobot!!.x else player.x
+        val listenerY = if (controlMode == ControlMode.ROBOT_POSSESS && possessedRobot != null) possessedRobot!!.y else player.y
+
+        // Subtle live electric static crackles on patrolling robot prongs so they feel genuinely powered
+        if (robotArcTimer <= 0f) {
+            robotArcTimer = 1.4f + ((timeSec * 3.7f) % 1.8f)
+            val visRobots = level.voltRobots.filter { !it.isDead && it.rebootTimer <= 0f && abs(it.x - listenerX) < 650f }
+            if (visRobots.isNotEmpty()) {
+                val pick = visRobots[((timeSec * 11f).toInt().and(0x7FFFFFFF)) % visRobots.size]
+                atmosphere.emitMicroArc(pick.muzzleX(), pick.muzzleY())
+            }
+        }
+
+        // Scheduled sibling ACK reply ("roger") ~1s after an ambient robot call
+        val replyId = pendingReplyRobotId
+        if (replyId != null) {
+            pendingReplyTimer -= dt
+            if (pendingReplyTimer <= 0f) {
+                pendingReplyRobotId = null
+                val replier = level.voltRobots.firstOrNull {
+                    it.id == replyId && !it.isDead && !it.isPossessed && it.rebootTimer <= 0f
+                }
+                if (replier != null) {
+                    val d = hypot(replier.x - listenerX, replier.y - listenerY)
+                    if (d < 860f) {
+                        val atten = (1f - d / 860f).coerceIn(0f, 1f).pow(1.4f)
+                        val pan = ((replier.x - listenerX) / 480f).coerceIn(-1f, 1f)
+                        audio.playSfx("robot_chatter_ack", 0.42f * atten, pan, replier.voicePitchOffset)
+                    }
+                }
+            }
+        }
+
+        // Occasional sparse query murmur when a robot becomes suspicious or hears a lure/sound
+        for (vr in level.voltRobots) {
+            if (!vr.pendingQueryChatter) continue
+            vr.pendingQueryChatter = false
+            if (vr.isDead || vr.isPossessed || vr.rebootTimer > 0f || robotChatterCooldown > 0f) continue
+            val d = hypot(vr.x - listenerX, vr.y - listenerY)
+            if (d < 820f) {
+                val atten = (1f - d / 820f).coerceIn(0f, 1f).pow(1.35f)
+                val pan = ((vr.x - listenerX) / 480f).coerceIn(-1f, 1f)
+                audio.playSfx("robot_chatter_query", 0.48f * atten, pan, vr.voicePitchOffset)
+                robotChatterCooldown = 7.5f
+                robotChatterTimer = max(robotChatterTimer, 9.5f)
+                break
+            }
+        }
+
+        // Sparse calm ambient chatter ("all clear" feel — every 10.5..18.5s when a robot is nearby)
+        if (robotChatterTimer <= 0f && robotChatterCooldown <= 0f) {
+            val candidates = level.voltRobots.filter {
+                !it.isDead && !it.isPossessed && it.rebootTimer <= 0f &&
+                    (it.state == SoldierState.PATROL || it.state == SoldierState.IDLE) &&
+                    hypot(it.x - listenerX, it.y - listenerY) < 820f
+            }
+            if (candidates.isNotEmpty()) {
+                val speaker = candidates[((timeSec * 7.3f).toInt().and(0x7FFFFFFF)) % candidates.size]
+                val d = hypot(speaker.x - listenerX, speaker.y - listenerY)
+                val atten = (1f - d / 820f).coerceIn(0f, 1f).pow(1.4f)
+                val pan = ((speaker.x - listenerX) / 480f).coerceIn(-1f, 1f)
+                audio.playSfx("robot_chatter_idle", 0.44f * atten, pan, speaker.voicePitchOffset)
+                robotChatterCooldown = 9.0f
+                robotChatterTimer = 10.5f + ((sin(timeSec * 13.7f) * 0.5f + 0.5f) * 8.0f)
+
+                // ~55% chance a nearby sibling robot gives a quiet brief ACK chirp
+                val sibling = candidates.firstOrNull { it.id != speaker.id && abs(it.x - speaker.x) < 580f }
+                if (sibling != null && ((timeSec * 19.1f).toInt() and 1) == 0) {
+                    pendingReplyRobotId = sibling.id
+                    pendingReplyTimer = 0.90f + ((sin(timeSec * 5.3f) * 0.5f + 0.5f) * 0.45f)
+                }
+            } else {
+                robotChatterTimer = 3.5f
+            }
+        }
+    }
+
     private fun triggerSwitch(sw: ElectricalSwitch, emittedSounds: MutableList<SoundEvent>) {
         sw.activated = !sw.activated
         shakeAmt = 4.5f
@@ -1708,6 +1825,32 @@ class UnseenGLSurfaceView(
             }
         }
 
+        // 3b. Indoor Architectural Depth: Steel Pilasters, Overhead Conduit Pipes, Baseboard Trim & Spinning Wall Fans
+        if (cX < level.exteriorStartX) {
+            val indoorEnd = min(cX + viewW + 40f, level.exteriorStartX)
+            val indoorStart = max(0f, cX - 40f)
+            // Continuous ceiling utility conduit pipes & brackets
+            renderer.drawSolidRect(indoorStart, level.ceilingY + 12f, indoorEnd - indoorStart, 6f, 0.14f, 0.17f, 0.20f)
+            renderer.drawSolidRect(indoorStart, level.ceilingY + 12f, indoorEnd - indoorStart, 1.6f, 0.34f, 0.40f, 0.45f)
+            renderer.drawSolidRect(indoorStart, level.ceilingY + 24f, indoorEnd - indoorStart, 4f, 0.12f, 0.15f, 0.18f)
+            // Subtle floor baseboard steel kickplate trim along interior walls
+            renderer.drawSolidRect(indoorStart, level.floorY - 12f, indoorEnd - indoorStart, 12f, 0.11f, 0.13f, 0.15f)
+            renderer.drawSolidRect(indoorStart, level.floorY - 12f, indoorEnd - indoorStart, 1.5f, 0.28f, 0.34f, 0.38f)
+            // Structural vertical steel I-beam pilasters every 360px
+            val pilStart = (floor(indoorStart / 360f).toInt() * 360f).coerceAtLeast(30f)
+            var px = pilStart
+            while (px < indoorEnd) {
+                renderer.drawSolidRect(px - 10f, level.ceilingY, 20f, level.floorY - level.ceilingY, 0.11f, 0.13f, 0.16f)
+                renderer.drawSolidRect(px - 7f, level.ceilingY, 3f, level.floorY - level.ceilingY, 0.26f, 0.31f, 0.36f, 0.85f)
+                renderer.drawSolidRect(px + 6f, level.ceilingY, 3f, level.floorY - level.ceilingY, 0.06f, 0.08f, 0.10f)
+                // Ceiling gusset clamp & baseboard plinth
+                renderer.drawSolidRect(px - 14f, level.ceilingY, 28f, 34f, 0.15f, 0.18f, 0.21f)
+                renderer.drawSolidRect(px - 14f, level.floorY - 22f, 28f, 22f, 0.15f, 0.18f, 0.21f)
+                px += 360f
+            }
+            atmosphere.renderBackWallDetails(renderer, cX, viewW, timeSec)
+        }
+
         // 4. Solid Architectural Floors / Ceilings / Support Backing (drawn BEFORE detailed doors & shutters!)
         for (s in level.staticSolids) {
             if (s.right < cX - 40f || s.left > cX + viewW + 40f) continue
@@ -1773,6 +1916,19 @@ class UnseenGLSurfaceView(
                 }
             } else {
                 renderer.drawSprite(tm.getPair(p.texKey), p.x, p.y, p.w, p.h)
+                // Glowing emissive fluorescent tube strip underneath ceiling fixtures (tracks room blackouts & flickers!)
+                if (p.texKey == "ceiling_fixture") {
+                    val fcx = p.x + p.w * 0.5f
+                    val nearLight = level.lights.minByOrNull { abs(it.x - fcx) + abs(it.y - (p.y + p.h)) }
+                    val nearEff = if (nearLight != null && abs(nearLight.x - fcx) < 120f) nearLight.currentIntensity(timeSec) else 0.72f
+                    if (nearEff > 0.05f) {
+                        val lr = nearLight?.r ?: 0.78f
+                        val lg = nearLight?.g ?: 0.92f
+                        val lb = nearLight?.b ?: 0.98f
+                        val boost = (nearEff * 1.45f).coerceIn(0.2f, 2.0f)
+                        renderer.drawSolidRect(p.x + 22f, p.y + p.h - 14f, p.w - 44f, 5f, lr, lg, lb, 0.96f, lr * boost, lg * boost, lb * boost)
+                    }
+                }
             }
         }
 
@@ -1911,6 +2067,15 @@ class UnseenGLSurfaceView(
         for (d in level.doors) {
             val col = d.currentCollider()
             if (col.h > 2f) renderer.drawSprite(doorTex, col.x, col.y, col.w, col.h)
+            // Industrial yellow/black hazard threshold stripes flanking security bulkheads
+            if (d.x in (cX - 80f)..(cX + viewW + 80f)) {
+                val hy = d.y + d.h - 3f
+                for (si in 0 until 4) {
+                    val hsx = d.x - 42f + si * 28f
+                    val isWarn = si % 2 == 0
+                    renderer.drawSolidRect(hsx, hy, 18f, 3.5f, if (isWarn) 0.78f else 0.14f, if (isWarn) 0.56f else 0.15f, if (isWarn) 0.12f else 0.16f, 0.85f)
+                }
+            }
             if (d.locked) {
                 val p = 0.55f + 0.45f * sin(timeSec * 5.2f)
                 renderer.drawSolidRect(d.x + 6f, d.y + 42f, d.w - 12f, 6f, 1.0f, 0.24f, 0.14f, 1f, 1.2f * p, 0.26f * p, 0.14f * p)
@@ -3012,6 +3177,7 @@ class UnseenGLSurfaceView(
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
+        pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f; chapterFade = 0f
@@ -3029,6 +3195,7 @@ class UnseenGLSurfaceView(
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
+        pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f; chapterFade = 0f
@@ -3044,6 +3211,7 @@ class UnseenGLSurfaceView(
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
+        pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f

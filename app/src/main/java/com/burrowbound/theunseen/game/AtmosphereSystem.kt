@@ -157,17 +157,19 @@ class AtmosphereSystem(
     )
     private val mistWisps = mutableListOf<MistWisp>()
 
-    // 9. Multi-Depth Parallax Dust Motes
-    private data class DepthDust(
-        var x: Float,
-        var y: Float,
-        val vx: Float,
-        val vy: Float,
-        val size: Float,
-        val depth: Float, // 0.65 = far, 1.0 = mid, 1.25 = near
-        val phase: Float
+    // 9. Camera-Anchored Multi-Layer Floating Particle Overlay (dust motes, spores, near bokeh!)
+    private data class OverlayParticle(
+        val baseX: Float,     // 0..1 normalized wrap anchor
+        val baseY: Float,     // 0..1 normalized height anchor
+        val driftX: Float,    // px/sec horizontal drift
+        val driftY: Float,    // px/sec vertical drift
+        val size: Float,      // base radius/size in world px
+        val parallax: Float,  // 0.25 far .. 1.45 near foreground bokeh
+        val layer: Int,       // 0=far, 1=mid crisp dust, 2=near soft bokeh
+        val phase: Float,
+        val baseAlpha: Float
     )
-    private val dust = mutableListOf<DepthDust>()
+    private val overlayParticles = mutableListOf<OverlayParticle>()
 
     // 10. Exterior Storm Rain Streaks & Lightning!
     private data class RainDrop(
@@ -181,6 +183,112 @@ class AtmosphereSystem(
     var lightningLevel: Float = 0f
         private set
     private var lightningTimer: Float = 4.5f
+
+    // 11. Spinning Recessed Exhaust Wall Fans (living industrial backdrop, slow down on blackout!)
+    private data class WallFan(
+        val x: Float,
+        val y: Float,
+        val radius: Float,
+        val speed: Float,
+        val phase: Float,
+        val r: Float, val g: Float, val b: Float,
+        var angle: Float = 0f,
+        var speedMult: Float = 1f
+    )
+    private val wallFans = mutableListOf<WallFan>()
+
+    // 17. Diagonal Volumetric God-Ray Light Shafts (windows, vents, broken ceilings & storm sky!)
+    private data class LightShaft(
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val len: Float,
+        val tiltRad: Float,
+        val r: Float, val g: Float, val b: Float,
+        val alpha: Float,
+        val phase: Float,
+        val reactiveToBlackout: Boolean = true
+    )
+    private val lightShafts = mutableListOf<LightShaft>()
+
+    // 18. Periodic Jagged Electrical Arc Bolts (damaged wires, bulkheads, breakers)
+    private data class ArcAnchor(
+        val x1: Float, val y1: Float,
+        val x2: Float, val y2: Float,
+        val periodSec: Float,
+        val phase: Float,
+        var timer: Float = 0f,
+        var burstLeft: Float = 0f
+    )
+    private val arcAnchors = mutableListOf<ArcAnchor>()
+
+    // 19. Layered Atmospheric Background Haze Bands (INSIDE-style depth separation)
+    private data class HazeBand(
+        var x: Float,
+        val y: Float,
+        val w: Float,
+        val h: Float,
+        val vx: Float,
+        val alpha: Float,
+        val r: Float, val g: Float, val b: Float
+    )
+    private val hazeBands = mutableListOf<HazeBand>()
+
+    // 12. Wet Reflective Floor Puddles (reflect active lights & rain/drip ripples!)
+    private data class FloorPuddle(
+        val x: Float,
+        val w: Float
+    )
+    private val puddles = mutableListOf<FloorPuddle>()
+
+    // 13. Wind-Swaying Exterior Grass & Ferns (Rooms 7 & 8)
+    private data class GrassTuft(
+        val x: Float,
+        val height: Float,
+        val blades: Int,
+        val phase: Float
+    )
+    private val grassTufts = mutableListOf<GrassTuft>()
+
+    // 14. Perimeter Forest Fireflies (Room 8 — warm-emerald escape contrast!)
+    private data class Firefly(
+        val homeX: Float,
+        val homeY: Float,
+        val ampX: Float,
+        val ampY: Float,
+        val speed: Float,
+        val phase: Float,
+        val r: Float, val g: Float, val b: Float
+    )
+    private val fireflies = mutableListOf<Firefly>()
+
+    // 15. Footstep / Landing Dust & Water Splash Puffs
+    private data class DustPuff(
+        var x: Float,
+        var y: Float,
+        var vx: Float,
+        var vy: Float,
+        var size: Float,
+        val growRate: Float,
+        var age: Float = 0f,
+        val maxAge: Float = 0.52f,
+        val alpha: Float = 0.16f,
+        val r: Float = 0.68f,
+        val g: Float = 0.74f,
+        val b: Float = 0.78f
+    )
+    private val dustPuffs = mutableListOf<DustPuff>()
+
+    // 16. Distant Rotating Facility Beacons (ambient depth, non-detecting)
+    private data class FacilityBeacon(
+        val x: Float,
+        val y: Float,
+        val speed: Float,
+        val phase: Float,
+        val r: Float, val g: Float, val b: Float,
+        val beamLen: Float
+    )
+    private val beacons = mutableListOf<FacilityBeacon>()
 
     init {
         populateChapter1()
@@ -331,21 +439,152 @@ class AtmosphereSystem(
             )
         }
 
-        // --- Multi-Depth Parallax Dust Motes ---
-        repeat(130) { i ->
-            val depth = when (i % 3) {
-                0 -> 0.70f
-                1 -> 1.00f
-                else -> 1.25f
-            }
-            dust += DepthDust(
-                x = rng.nextFloat() * worldWidth,
-                y = ceilingY + 18f + rng.nextFloat() * (floorY - ceilingY - 36f),
-                vx = (-6f + rng.nextFloat() * 14f) * depth,
-                vy = -2.5f + rng.nextFloat() * 5.0f,
-                size = (3.5f + rng.nextFloat() * 4.5f) * depth,
-                depth = depth,
-                phase = rng.nextFloat() * 6.28f
+        // --- Camera-Anchored Multi-Layer Floating Particle Overlay (190 lush motes always on screen!) ---
+        repeat(70) {
+            overlayParticles += OverlayParticle(
+                baseX = rng.nextFloat(),
+                baseY = rng.nextFloat(),
+                driftX = -4f + rng.nextFloat() * 14f,
+                driftY = -4.5f + rng.nextFloat() * 6f,
+                size = 3.0f + rng.nextFloat() * 2.5f,
+                parallax = 0.25f + rng.nextFloat() * 0.14f,
+                layer = 0,
+                phase = rng.nextFloat() * 6.283f,
+                baseAlpha = 0.16f + rng.nextFloat() * 0.10f
+            )
+        }
+        repeat(90) {
+            overlayParticles += OverlayParticle(
+                baseX = rng.nextFloat(),
+                baseY = rng.nextFloat(),
+                driftX = -8f + rng.nextFloat() * 22f,
+                driftY = -7.5f + rng.nextFloat() * 9.5f,
+                size = 4.0f + rng.nextFloat() * 3.8f,
+                parallax = 0.58f + rng.nextFloat() * 0.34f,
+                layer = 1,
+                phase = rng.nextFloat() * 6.283f,
+                baseAlpha = 0.25f + rng.nextFloat() * 0.15f
+            )
+        }
+        repeat(30) {
+            overlayParticles += OverlayParticle(
+                baseX = rng.nextFloat(),
+                baseY = rng.nextFloat(),
+                driftX = -12f + rng.nextFloat() * 28f,
+                driftY = -5f + rng.nextFloat() * 10f,
+                size = 14f + rng.nextFloat() * 15f,
+                parallax = 1.24f + rng.nextFloat() * 0.28f,
+                layer = 2,
+                phase = rng.nextFloat() * 6.283f,
+                baseAlpha = 0.048f + rng.nextFloat() * 0.042f
+            )
+        }
+
+        // --- Spinning Exhaust Wall Fans across indoor sectors ---
+        wallFans += WallFan(320f, 250f, 44f, 0.85f, 0.0f, 0.28f, 0.56f, 0.64f)
+        wallFans += WallFan(880f, 240f, 38f, 1.35f, 1.2f, 0.58f, 0.34f, 0.22f)
+        wallFans += WallFan(1235f, 290f, 34f, 0.95f, 0.4f, 0.24f, 0.54f, 0.62f)
+        wallFans += WallFan(sx(1445f), 255f, 46f, 1.10f, 2.1f, 0.30f, 0.58f, 0.66f)
+        wallFans += WallFan(sx(2620f), 235f, 44f, 1.40f, 1.7f, 0.30f, 0.56f, 0.66f)
+        wallFans += WallFan(sx(2225f), 240f, 42f, 0.72f, 0.8f, 0.56f, 0.44f, 0.24f)
+        wallFans += WallFan(sx(3580f), 250f, 48f, 0.92f, 2.8f, 0.60f, 0.30f, 0.20f)
+        wallFans += WallFan(sx(4030f), 255f, 42f, 1.25f, 0.5f, 0.24f, 0.60f, 0.64f)
+        wallFans += WallFan(sx(4630f), 235f, 46f, 0.78f, 1.9f, 0.24f, 0.64f, 0.58f)
+        wallFans += WallFan(sx(5640f), 240f, 42f, 1.50f, 0.9f, 0.62f, 0.30f, 0.18f)
+
+        // --- Wet Reflective Floor Puddles (under drips, Conduit 05, and exterior yard/forest!) ---
+        val puddleXs = listOf(
+            240f to 110f, 560f to 96f, 1335f to 120f, 1825f to 145f, 2265f to 130f,
+            sx(1260f) to 125f, sx(1510f) to 150f, sx(2340f) to 115f, sx(2740f) to 140f,
+            sx(3440f) to 155f, sx(4080f) to 180f, sx(4260f) to 190f, sx(4490f) to 210f,
+            sx(4680f) to 165f, sx(5040f) to 145f, sx(5640f) to 165f, sx(6160f) to 150f
+        )
+        for ((px, pw) in puddleXs) puddles += FloorPuddle(px, pw)
+        var ex = exteriorStartX + 140f
+        var pIdx = 0
+        while (ex < worldWidth - 180f) {
+            puddles += FloorPuddle(ex, 150f + (pIdx % 4) * 55f)
+            ex += 340f + (pIdx % 3) * 110f
+            pIdx++
+        }
+
+        // --- Wind-Swaying Exterior Grass & Ferns ---
+        var gx = exteriorStartX + 35f
+        while (gx < worldWidth - 40f) {
+            grassTufts += GrassTuft(
+                x = gx,
+                height = 14f + rng.nextFloat() * 19f,
+                blades = 3 + rng.nextInt(4),
+                phase = rng.nextFloat() * 6.283f
+            )
+            gx += 46f + rng.nextFloat() * 72f
+        }
+
+        // --- Deep Forest Fireflies (Room 8 escape atmosphere!) ---
+        repeat(36) { i ->
+            val fx = sx(9720f) + rng.nextFloat() * 2350f
+            val fy = floorY - 55f - rng.nextFloat() * 310f
+            val warm = (i % 3 == 0)
+            fireflies += Firefly(
+                homeX = fx, homeY = fy,
+                ampX = 24f + rng.nextFloat() * 42f,
+                ampY = 14f + rng.nextFloat() * 28f,
+                speed = 0.55f + rng.nextFloat() * 0.65f,
+                phase = rng.nextFloat() * 6.283f,
+                r = if (warm) 0.96f else 0.36f,
+                g = if (warm) 0.86f else 0.96f,
+                b = if (warm) 0.38f else 0.72f
+            )
+        }
+
+        // --- Distant Rotating Warning Beacons (watchtowers & sector airlocks) ---
+        beacons += FacilityBeacon(760f, ceilingY + 24f, 1.35f, 0.2f, 0.98f, 0.34f, 0.18f, 240f)
+        beacons += FacilityBeacon(sx(3190f), ceilingY + 26f, -1.10f, 1.4f, 1.0f, 0.52f, 0.20f, 260f)
+        beacons += FacilityBeacon(sx(5760f), ceilingY + 24f, 1.50f, 2.2f, 1.0f, 0.28f, 0.16f, 260f)
+        beacons += FacilityBeacon(sx(7448f), floorY - 392f, 0.95f, 0.5f, 1.0f, 0.78f, 0.44f, 420f)
+        beacons += FacilityBeacon(sx(9388f), floorY - 392f, -0.82f, 1.9f, 1.0f, 0.34f, 0.22f, 440f)
+
+        // --- Diagonal Volumetric God-Ray Light Shafts (windows, vents, cracks & moonlit sky breaks!) ---
+        lightShafts += LightShaft(280f, ceilingY + 6f, 88f, 460f, 0.32f, 0.58f, 0.86f, 0.96f, 0.13f, 0.3f, reactiveToBlackout = false)
+        lightShafts += LightShaft(580f, ceilingY + 22f, 130f, 440f, 0.26f, 0.48f, 0.82f, 0.90f, 0.10f, 1.1f)
+        lightShafts += LightShaft(1475f, ceilingY + 24f, 128f, 440f, 0.28f, 0.46f, 0.84f, 0.94f, 0.11f, 0.7f)
+        lightShafts += LightShaft(1845f, ceilingY + 24f, 132f, 440f, 0.28f, 0.72f, 0.88f, 0.98f, 0.13f, 1.6f)
+        lightShafts += LightShaft(2215f, ceilingY + 24f, 128f, 440f, 0.26f, 0.78f, 0.90f, 1.0f, 0.13f, 2.3f)
+        lightShafts += LightShaft(sx(1445f), ceilingY + 8f, 96f, 450f, 0.30f, 0.56f, 0.84f, 0.94f, 0.11f, 0.9f)
+        lightShafts += LightShaft(sx(2060f), ceilingY + 8f, 92f, 440f, -0.22f, 0.92f, 0.72f, 0.46f, 0.085f, 1.9f)
+        lightShafts += LightShaft(sx(2880f), ceilingY + 22f, 145f, 450f, 0.28f, 0.64f, 0.86f, 0.98f, 0.12f, 0.5f)
+        lightShafts += LightShaft(sx(3360f), ceilingY + 8f, 108f, 450f, -0.24f, 0.66f, 0.86f, 0.98f, 0.11f, 2.7f)
+        lightShafts += LightShaft(sx(4380f), ceilingY + 8f, 135f, 460f, 0.26f, 0.48f, 0.86f, 0.92f, 0.12f, 1.3f)
+        lightShafts += LightShaft(sx(4990f), ceilingY + 12f, 106f, 440f, -0.20f, 0.28f, 0.92f, 0.74f, 0.10f, 2.9f, reactiveToBlackout = false)
+        lightShafts += LightShaft(sx(5760f), ceilingY + 8f, 118f, 460f, 0.28f, 0.82f, 0.62f, 0.44f, 0.095f, 0.4f)
+        // Exterior moonlit storm shafts through cloud breaks
+        for (ox in listOf(6680f, 7560f, 8480f, 9380f, 10240f, 11260f)) {
+            lightShafts += LightShaft(sx(ox), -10f, 190f, 640f, 0.34f, 0.58f, 0.78f, 1.0f, 0.095f, ox * 0.001f, reactiveToBlackout = false)
+        }
+
+        // --- Damaged Wiring / Panel Jagged Electrical Arc Anchors ---
+        arcAnchors += ArcAnchor(1002f, floorY - 72f, 1032f, floorY - 38f, periodSec = 2.6f, phase = 0.2f)
+        arcAnchors += ArcAnchor(195f, floorY - 165f, 248f, floorY - 122f, periodSec = 4.2f, phase = 1.1f)
+        arcAnchors += ArcAnchor(sx(2996f), floorY - 232f, sx(3052f), floorY - 188f, periodSec = 3.8f, phase = 0.7f)
+        arcAnchors += ArcAnchor(sx(1816f), floorY - 142f, sx(1856f), floorY - 104f, periodSec = 4.6f, phase = 2.0f)
+        arcAnchors += ArcAnchor(sx(4396f), floorY - 280f, sx(4444f), floorY - 244f, periodSec = 4.4f, phase = 1.6f)
+        arcAnchors += ArcAnchor(sx(5082f), floorY - 155f, sx(5132f), floorY - 118f, periodSec = 3.9f, phase = 2.5f)
+        arcAnchors += ArcAnchor(sx(6204f), floorY - 146f, sx(6242f), floorY - 108f, periodSec = 4.8f, phase = 0.9f)
+
+        // --- Layered Mid-Room Environmental Fog / Haze Sheets ---
+        repeat(24) { i ->
+            val hx = (i / 24f) * worldWidth
+            val isExt = hx >= exteriorStartX
+            hazeBands += HazeBand(
+                x = hx,
+                y = if (isExt) floorY - 120f - (i % 3) * 85f else ceilingY + 185f + (i % 3) * 95f,
+                w = 460f + (i % 3) * 140f,
+                h = 120f + (i % 2) * 55f,
+                vx = if (i % 2 == 0) 6.5f + (i % 3) * 2.5f else -5.5f - (i % 3) * 2f,
+                alpha = if (isExt) 0.055f else 0.036f,
+                r = if (isExt) 0.50f else 0.42f,
+                g = if (isExt) 0.66f else 0.62f,
+                b = if (isExt) 0.80f else 0.72f
             )
         }
 
@@ -371,7 +610,8 @@ class AtmosphereSystem(
         playerX: Float,
         playerY: Float,
         playerVx: Float,
-        soldiers: List<SoldierAI>
+        soldiers: List<SoldierAI>,
+        blackoutZones: List<ClosedFloatingPointRange<Float>> = emptyList()
     ) {
         val activeMinX = camX - 260f
         val activeMaxX = camX + viewW + 260f
@@ -523,12 +763,50 @@ class AtmosphereSystem(
             if (m.vx < 0f && m.x < m.minX) m.x = m.maxX
         }
 
-        // 8. Update Multi-Depth Dust Motes
-        for (m in dust) {
-            m.x = (m.x + m.vx * dt + worldWidth) % worldWidth
-            m.y += (m.vy + sin(timeSec * 0.9f + m.phase) * 3.5f) * dt
-            if (m.y < ceilingY + 12f) m.y = floorY - 16f
-            if (m.y > floorY - 12f) m.y = ceilingY + 16f
+        // 8. Update Footstep / Landing Dust & Water Splash Puffs
+        val dpIt = dustPuffs.iterator()
+        while (dpIt.hasNext()) {
+            val dp = dpIt.next()
+            dp.age += dt
+            if (dp.age >= dp.maxAge) {
+                dpIt.remove()
+            } else {
+                dp.x += dp.vx * dt
+                dp.y += dp.vy * dt
+                dp.vx *= exp(-dt * 2.8f)
+                dp.vy -= 14f * dt
+                dp.size += dp.growRate * dt
+            }
+        }
+
+        // 8b. Update Reactive Wall Fans (physically spin down when their sector loses power!)
+        for (f in wallFans) {
+            val unpowered = blackoutZones.any { f.x in it }
+            val targetMult = if (unpowered) 0f else 1f
+            f.speedMult += (targetMult - f.speedMult) * min(1f, dt * (if (unpowered) 1.35f else 1.8f))
+            f.angle += f.speed * f.speedMult * dt
+        }
+
+        // 8c. Update Damaged Panel Jagged Arc Anchors (more active during blackouts!)
+        for (aa in arcAnchors) {
+            if (aa.x1 < activeMinX || aa.x1 > activeMaxX) continue
+            val boost = if (blackoutZones.any { aa.x1 in it }) 2.2f else 1f
+            if (aa.burstLeft > 0f) {
+                aa.burstLeft = max(0f, aa.burstLeft - dt)
+            } else {
+                aa.timer -= dt * boost
+                if (aa.timer <= 0f) {
+                    aa.timer = aa.periodSec * (0.60f + rng.nextFloat() * 0.80f)
+                    aa.burstLeft = 0.14f + rng.nextFloat() * 0.14f
+                }
+            }
+        }
+
+        // 8d. Drift Layered Environmental Haze Bands
+        for (hb in hazeBands) {
+            hb.x += hb.vx * dt
+            if (hb.vx > 0f && hb.x - hb.w > worldWidth + 200f) hb.x = -hb.w
+            if (hb.vx < 0f && hb.x + hb.w < -200f) hb.x = worldWidth + hb.w
         }
 
         // 9. Update Exterior Storm Rain & Distant Lightning Flashes
@@ -561,6 +839,120 @@ class AtmosphereSystem(
             val ang = rng.nextFloat() * Math.PI.toFloat() * 2f
             val spd = 90f + rng.nextFloat() * 210f
             sparks += SparkParticle(x, y, cos(ang) * spd, sin(ang) * spd - 65f, maxAge = 0.30f + rng.nextFloat() * 0.42f)
+        }
+    }
+
+    /** Spawns subtle tiny static crackle sparks on electrified robot prongs. */
+    fun emitMicroArc(x: Float, y: Float) {
+        repeat(3) {
+            val ang = rng.nextFloat() * Math.PI.toFloat() * 2f
+            val spd = 40f + rng.nextFloat() * 85f
+            sparks += SparkParticle(x, y, cos(ang) * spd, sin(ang) * spd - 20f, maxAge = 0.16f + rng.nextFloat() * 0.16f)
+        }
+    }
+
+    /** Spawns subtle soft dust puffs or wet rain spray at feet during steps and landings. */
+    fun emitFootDust(x: Float, y: Float, dirX: Float = 0f, count: Int = 3, heavy: Boolean = false) {
+        if (dustPuffs.size > 90) return
+        val wet = x >= exteriorStartX || puddles.any { abs(x - it.x) < it.w * 0.55f }
+        val r = if (wet) 0.68f else 0.64f
+        val g = if (wet) 0.80f else 0.72f
+        val b = if (wet) 0.90f else 0.76f
+        repeat(count) {
+            val spread = (rng.nextFloat() - 0.5f) * (if (heavy) 115f else 52f)
+            dustPuffs += DustPuff(
+                x = x + (rng.nextFloat() - 0.5f) * (if (heavy) 28f else 12f),
+                y = y - 3f - rng.nextFloat() * 5f,
+                vx = spread - dirX * 26f,
+                vy = -(if (heavy) 26f + rng.nextFloat() * 34f else 10f + rng.nextFloat() * 18f),
+                size = if (heavy) 16f + rng.nextFloat() * 12f else 9f + rng.nextFloat() * 7f,
+                growRate = if (heavy) 32f else 18f,
+                maxAge = if (heavy) 0.62f else 0.38f,
+                alpha = if (heavy) 0.22f else 0.13f,
+                r = r, g = g, b = b
+            )
+        }
+    }
+
+    /** Draws a crisp multi-segment jagged electric arc bolt with soft additive glow! */
+    fun drawJaggedArc(
+        renderer: Renderer2D,
+        x1: Float, y1: Float,
+        x2: Float, y2: Float,
+        timeSec: Float,
+        segments: Int = 6,
+        amplitude: Float = 11f,
+        thickness: Float = 1.6f,
+        r: Float = 0.42f, g: Float = 0.92f, b: Float = 1.0f,
+        seed: Float = 0f,
+        alpha: Float = 0.92f
+    ) {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val len = hypot(dx, dy)
+        if (len < 2f) return
+        val nx = -dy / len
+        val ny = dx / len
+        var px = x1
+        var py = y1
+        val tick = floor(timeSec * 28f)
+        for (i in 1..segments) {
+            val t = i.toFloat() / segments
+            val jitter = if (i == segments) 0f else {
+                val h = sin(tick * 12.9898f + i * 78.233f + seed * 31.7f) * 43758.5453f
+                ((h - floor(h)) * 2f - 1f) * amplitude * sin(t * Math.PI.toFloat())
+            }
+            val cx = x1 + dx * t + nx * jitter
+            val cy = y1 + dy * t + ny * jitter
+            // Soft tinted outer halo + bright white-cyan core filament
+            renderer.drawLineSegment(px, py, cx, cy, thickness * 2.8f, r, g, b, alpha * 0.28f, r * 1.1f * alpha, g * 1.1f * alpha, b * 1.1f * alpha)
+            renderer.drawLineSegment(px, py, cx, cy, thickness, 0.90f, 0.98f, 1.0f, alpha, r * 2.1f * alpha, g * 2.1f * alpha, b * 2.1f * alpha)
+            px = cx; py = cy
+        }
+    }
+
+    /**
+     * Renders living architectural wall details behind props & characters
+     * (spinning exhaust wall fans behind steel grilles with soft backlight leak — slow down on blackout!).
+     */
+    fun renderBackWallDetails(
+        renderer: Renderer2D,
+        camX: Float,
+        viewW: Float,
+        timeSec: Float,
+        blackoutZones: List<ClosedFloatingPointRange<Float>> = emptyList()
+    ) {
+        val minX = camX - 100f
+        val maxX = camX + viewW + 100f
+        for (f in wallFans) {
+            if (f.x + f.radius < minX || f.x - f.radius > maxX) continue
+            val r = f.radius
+            val pwr = f.speedMult.coerceIn(0f, 1f)
+            // Recessed steel frame & dark housing cavity
+            renderer.drawSolidRect(f.x - r - 6f, f.y - r - 6f, (r + 6f) * 2f, (r + 6f) * 2f, 0.13f, 0.16f, 0.19f)
+            renderer.drawSolidRect(f.x - r - 2f, f.y - r - 2f, (r + 2f) * 2f, (r + 2f) * 2f, 0.04f, 0.05f, 0.06f)
+            // Backlit air duct glow dims / shifts faintly crimson when sector power shuts down!
+            val pulse = 0.78f + 0.22f * sin(timeSec * 1.4f + f.phase)
+            val gr = if (pwr < 0.35f) 0.56f else f.r
+            val gg = if (pwr < 0.35f) 0.14f else f.g
+            val gb = if (pwr < 0.35f) 0.10f else f.b
+            val gMul = (0.14f + 0.24f * pwr) * pulse
+            renderer.drawSolidRect(f.x - r * 0.78f, f.y - r * 0.78f, r * 1.56f, r * 1.56f, gr * 0.35f, gg * 0.35f, gb * 0.35f, 0.65f, gr * gMul, gg * gMul, gb * gMul)
+            // Rotating paddles (4 broad industrial blades driven by live speedMult)
+            for (b in 0 until 4) {
+                val a = f.angle + b * (Math.PI.toFloat() * 0.5f)
+                val bx = f.x + cos(a) * (r * 0.44f)
+                val by = f.y + sin(a) * (r * 0.44f)
+                renderer.drawLineSegment(f.x, f.y, bx + cos(a) * (r * 0.40f), by + sin(a) * (r * 0.40f), r * 0.26f, 0.16f, 0.19f, 0.22f)
+            }
+            // Center hub cap + protective horizontal grille louvers
+            renderer.drawSolidRect(f.x - 6f, f.y - 6f, 12f, 12f, 0.24f, 0.28f, 0.32f)
+            var gy = f.y - r + 10f
+            while (gy < f.y + r - 6f) {
+                renderer.drawSolidRect(f.x - r - 2f, gy, (r + 2f) * 2f, 2.6f, 0.18f, 0.21f, 0.25f)
+                renderer.drawSolidRect(f.x - r - 2f, gy, (r + 2f) * 2f, 0.9f, 0.36f, 0.42f, 0.46f, 0.65f)
+                gy += 14f
+            }
         }
     }
 
@@ -613,8 +1005,28 @@ class AtmosphereSystem(
             renderer.drawSolidRect(led.x, led.y, 3.5f, 3.5f, led.r, led.g, led.b, 1f, led.r * pulse * 0.9f, led.g * pulse * 0.9f, led.b * pulse * 0.9f)
         }
 
-        // 5. Wind-Driven Exterior Rain Streaks (silky-smooth slanted drops!)
+        // 4b. Ambient Damaged-Wire Jagged Electrical Arcs
+        for (aa in arcAnchors) {
+            if (aa.burstLeft <= 0f || aa.x1 < minX || aa.x1 > maxX) continue
+            drawJaggedArc(renderer, aa.x1, aa.y1, aa.x2, aa.y2, timeSec, segments = 5, amplitude = 10f, thickness = 1.4f, seed = aa.phase, alpha = 0.90f)
+        }
+
+        // 5. Wind-Driven Exterior Rain Streaks + Swaying Storm Grass Blades!
         if (camX + viewW > exteriorStartX - 60f) {
+            for (g in grassTufts) {
+                if (g.x < minX || g.x > maxX) continue
+                val gust = sin(timeSec * 2.8f + g.phase) * 5.5f + sin(timeSec * 6.4f + g.x * 0.03f) * 2.5f - 4.5f
+                for (b in 0 until g.blades) {
+                    val ox = (b - g.blades * 0.5f) * 4.2f
+                    val bh = g.height * (0.65f + (b % 3) * 0.20f)
+                    val sway = gust * (0.75f + (b % 2) * 0.45f)
+                    renderer.drawLineSegment(
+                        g.x + ox, floorY + 1f,
+                        g.x + ox + sway, floorY - bh,
+                        2.0f, 0.12f, 0.16f, 0.15f, 0.92f
+                    )
+                }
+            }
             for (rd in rainDrops) {
                 if (rd.x < minX || rd.x > maxX || rd.x < exteriorStartX) continue
                 val x2 = rd.x - rd.len * 0.22f
@@ -630,13 +1042,104 @@ class AtmosphereSystem(
 
     /**
      * Renders soft additive atmospheric effects into the Volumetric FBO
-     * (drifting ground mist, billowing steam, glowing bio-spores, incandescent sparks, multi-depth dust).
+     * (wet floor light reflections, ground bounce pools, mist, steam, spores, sparks,
+     * rotating distant beacons, fireflies, dust puffs, and camera-locked floating dust overlay!).
      */
-    fun renderVolumetricAtmosphere(renderer: Renderer2D, camX: Float, viewW: Float, timeSec: Float) {
+    fun renderVolumetricAtmosphere(
+        renderer: Renderer2D,
+        camX: Float,
+        viewW: Float,
+        timeSec: Float,
+        lights: List<LightSource> = emptyList(),
+        camY: Float = 60f,
+        viewH: Float = 580f,
+        blackoutZones: List<ClosedFloatingPointRange<Float>> = emptyList()
+    ) {
         val minX = camX - 240f
         val maxX = camX + viewW + 240f
 
         renderer.beginVolumetricParticles()
+
+        // 0a. Diagonal Volumetric God-Ray Light Shafts (windows, vents, cracks & moonlit sky breaks!)
+        for (sh in lightShafts) {
+            if (sh.x + sh.w + 140f < minX || sh.x - sh.w - 140f > maxX) continue
+            val unpowered = sh.reactiveToBlackout && blackoutZones.any { sh.x in it }
+            val breathe = 0.84f + 0.16f * sin(timeSec * 0.65f + sh.phase)
+            val sr = if (unpowered) 0.96f else sh.r
+            val sg = if (unpowered) 0.24f else sh.g
+            val sb = if (unpowered) 0.14f else sh.b
+            val sAlpha = if (unpowered) sh.alpha * 0.52f * (0.55f + 0.45f * sin(timeSec * 3.1f + sh.phase)) else sh.alpha * breathe
+            // Multi-slice overlapping soft ellipses form a seamless diagonal volumetric light shaft!
+            val slices = 7
+            for (k in 0 until slices) {
+                val f = k.toFloat() / (slices - 1)
+                val cx = sh.x + sin(sh.tiltRad) * sh.len * f
+                val cy = sh.y + cos(sh.tiltRad) * sh.len * f
+                val sw = sh.w * (0.68f + f * 1.12f)
+                val sl = (sh.len / slices) * 2.5f
+                val env = (1f - f * 0.65f) * (0.55f + 0.45f * sin(f * Math.PI.toFloat()).coerceAtLeast(0f))
+                renderer.drawSoftGlow(cx, cy, sw, sl, sr, sg, sb, sAlpha * env)
+            }
+        }
+
+        // 0a2. Layered Environmental Haze Bands
+        for (hb in hazeBands) {
+            if (hb.x + hb.w < minX || hb.x - hb.w > maxX) continue
+            val breathe = 0.86f + 0.14f * sin(timeSec * 0.38f + hb.x * 0.004f)
+            renderer.drawSoftGlow(hb.x, hb.y, hb.w, hb.h, hb.r, hb.g, hb.b, hb.alpha * breathe)
+        }
+
+        // 0. Distant Rotating Facility Warning Beacons (soft ambient glow sweeps)
+        for (bc in beacons) {
+            if (bc.x < minX - 260f || bc.x > maxX + 260f) continue
+            val ang = timeSec * bc.speed + bc.phase
+            val sweep = 0.5f + 0.5f * cos(ang)
+            val core = 0.42f + 0.58f * sweep
+            renderer.drawSoftGlow(bc.x, bc.y, 48f, 48f, bc.r, bc.g, bc.b, 0.34f * core)
+            val dir = sin(ang)
+            val ex = bc.x + dir * bc.beamLen * 0.5f
+            val ey = bc.y + abs(cos(ang)) * 18f
+            renderer.drawSoftGlow(ex, ey, bc.beamLen * (0.25f + 0.75f * abs(dir)), 26f, bc.r, bc.g, bc.b, 0.10f * abs(dir))
+        }
+
+        // 0b. Wet Floor Puddle Light Reflections + Grounded Light Bounce Pools
+        for (l in lights) {
+            val eff = l.currentIntensity(timeSec)
+            if (eff <= 0.04f) continue
+            if (l.x + l.range < minX || l.x - l.range > maxX) continue
+            val lAng = l.currentAngleRad(timeSec)
+            // Ground bounce right under downward-pointing lights reaching the floor
+            val sinA = sin(lAng)
+            if (sinA > 0.35f) {
+                val distToFloor = (floorY - l.y) / sinA
+                if (distToFloor in 20f..l.range) {
+                    val gx = l.x + cos(lAng) * distToFloor
+                    val spread = (distToFloor * tan(l.coneHalfAngleRad)).coerceIn(40f, 340f)
+                    val falloff = (1f - distToFloor / l.range).pow(1.1f) * eff
+                    renderer.drawSoftGlow(gx, floorY + 2f, spread * 1.9f, 24f, l.r, l.g, l.b, 0.16f * falloff)
+                }
+            }
+        }
+        for (pd in puddles) {
+            if (pd.x + pd.w < minX || pd.x - pd.w > maxX) continue
+            val shimmer = 0.78f + 0.22f * sin(timeSec * 2.1f + pd.x * 0.03f)
+            var rr = 0.24f; var rg = 0.38f; var rb = 0.48f; var ri = 0.10f
+            if (pd.x >= exteriorStartX && lightningLevel > 0.04f) {
+                rr += 0.55f * lightningLevel; rg += 0.68f * lightningLevel; rb += 0.85f * lightningLevel; ri += 0.28f * lightningLevel
+            }
+            for (l in lights) {
+                val eff = l.currentIntensity(timeSec)
+                if (eff <= 0.04f) continue
+                val d = abs(l.x - pd.x)
+                if (d < l.range * 0.85f) {
+                    val w = (1f - d / (l.range * 0.85f)) * eff * 0.45f
+                    rr += l.r * w; rg += l.g * w; rb += l.b * w; ri += w * 0.38f
+                }
+            }
+            val norm = max(1f, max(rr, max(rg, rb)))
+            renderer.drawSoftGlow(pd.x, floorY + 3f, pd.w, 11f, rr / norm, rg / norm, rb / norm, (ri * shimmer).coerceAtMost(0.38f))
+            renderer.drawSoftGlow(pd.x, floorY + 1.5f, pd.w * 0.62f, 4.5f, min(1f, rr / norm + 0.2f), min(1f, rg / norm + 0.2f), min(1f, rb / norm + 0.2f), (ri * 0.62f * shimmer).coerceAtMost(0.28f))
+        }
 
         // 1. Low-Lying Drifting Ground Mist
         for (m in mistWisps) {
@@ -645,21 +1148,35 @@ class AtmosphereSystem(
             renderer.drawSoftGlow(m.x, m.y, m.w, m.h, m.r, m.g, m.b, m.alpha * breathe)
         }
 
-        // 2. Pressurized Steam Puffs
+        // 2. Pressurized Steam Puffs & Footstep/Landing Dust Puffs
         for (p in steamPuffs) {
             if (p.x < minX || p.x > maxX) continue
             val life = p.age / p.maxAge
             val env = sin(life * Math.PI.toFloat()).coerceAtLeast(0f)
             renderer.drawSoftGlow(p.x, p.y, p.size, p.size * 0.85f, 0.72f, 0.78f, 0.82f, p.alpha * env)
         }
+        for (dp in dustPuffs) {
+            if (dp.x < minX || dp.x > maxX) continue
+            val life = (dp.age / dp.maxAge).coerceIn(0f, 1f)
+            val env = sin(life * Math.PI.toFloat()).coerceAtLeast(0f) * (1f - life * 0.45f)
+            renderer.drawSoftGlow(dp.x, dp.y, dp.size, dp.size * 0.62f, dp.r, dp.g, dp.b, dp.alpha * env)
+        }
 
-        // 3. Organic Bioluminescent Spores
+        // 3. Organic Bioluminescent Spores & Forest Fireflies
         for (s in spores) {
             if (s.x < minX || s.x > maxX) continue
             val pulse = 0.45f + 0.55f * (0.5f + 0.5f * sin(timeSec * 2.2f + s.phase))
-            // Soft outer halo + crisp bright core
             renderer.drawSoftGlow(s.x, s.y, s.size * 2.6f, s.size * 2.6f, s.r, s.g, s.b, 0.14f * pulse)
             renderer.drawSoftGlow(s.x, s.y, s.size * 0.75f, s.size * 0.75f, 0.85f, 1.0f, 0.92f, 0.48f * pulse)
+        }
+        for (ff in fireflies) {
+            if (ff.homeX < minX || ff.homeX > maxX) continue
+            val fx = ff.homeX + sin(timeSec * ff.speed + ff.phase) * ff.ampX
+            val fy = ff.homeY + cos(timeSec * ff.speed * 0.78f + ff.phase * 1.3f) * ff.ampY
+            val blink = (0.5f + 0.5f * sin(timeSec * 1.85f + ff.phase * 2.1f)).pow(2.0f)
+            if (blink < 0.08f) continue
+            renderer.drawSoftGlow(fx, fy, 26f, 26f, ff.r, ff.g, ff.b, 0.24f * blink)
+            renderer.drawSoftGlow(fx, fy, 7f, 7f, 0.96f, 1.0f, 0.92f, 0.86f * blink)
         }
 
         // 4. Incandescent Electrical Sparks
@@ -689,13 +1206,73 @@ class AtmosphereSystem(
             renderer.drawSoftGlow(led.x + 1.75f, led.y + 1.75f, 22f, 22f, led.r, led.g, led.b, 0.28f * pulse)
         }
 
-        // 7. Multi-Depth Parallax Dust Motes
-        for (m in dust) {
-            val drawX = m.x - camX * (m.depth - 1f) * 0.35f
-            if (drawX < camX - 20f || drawX > camX + viewW + 20f) continue
-            val twinkle = 0.55f + 0.45f * sin(timeSec * 1.6f + m.phase)
-            val alpha = (0.14f * m.depth) * twinkle
-            renderer.drawSoftGlow(drawX, m.y, m.size * 2.0f, m.size * 2.0f, 0.74f, 0.80f, 0.85f, alpha)
+        // 7. Camera-Anchored Multi-Layer Floating Particle Overlay (dust motes, spores & bokeh!)
+        // Always rich & evenly distributed across the entire viewport; catches active light cones!
+        val wrapW = viewW + 64f
+        val wrapH = viewH + 48f
+        val camCenterX = camX + viewW * 0.5f
+        val outBlend = ((camCenterX - (exteriorStartX - 240f)) / 480f).coerceIn(0f, 1f)
+        val bioBlend = (1f - abs(camCenterX - sx(5020f)) / 420f).coerceIn(0f, 1f)
+        // Base biome color: sterile teal-white indoors -> mossy emerald spores in Bio-Growth -> silver-blue outdoors
+        var baseR = 0.72f + (0.68f - 0.72f) * outBlend
+        var baseG = 0.86f + (0.82f - 0.86f) * outBlend
+        var baseB = 0.94f + (0.96f - 0.94f) * outBlend
+        if (bioBlend > 0.01f) {
+            baseR = baseR + (0.32f - baseR) * bioBlend * 0.65f
+            baseG = baseG + (0.96f - baseG) * bioBlend * 0.65f
+            baseB = baseB + (0.76f - baseB) * bioBlend * 0.65f
+        }
+
+        val visLights = lights.filter {
+            it.enabled && it.currentIntensity(timeSec) > 0.06f &&
+                it.x + it.range >= camX - 40f && it.x - it.range <= camX + viewW + 40f
+        }
+
+        for (p in overlayParticles) {
+            val rawX = p.baseX * wrapW + p.driftX * timeSec - camX * p.parallax
+            val rawY = p.baseY * wrapH + p.driftY * timeSec + sin(timeSec * 0.72f + p.phase) * 14f - camY * (p.parallax * 0.25f)
+            val ux = ((rawX % wrapW) + wrapW) % wrapW - 32f
+            val uy = ((rawY % wrapH) + wrapH) % wrapH - 24f
+            val wx = camX + ux + cos(timeSec * 0.55f + p.phase) * 9f
+            val wy = camY + uy
+
+            val twinkle = 0.58f + 0.42f * sin(timeSec * (1.15f + p.layer * 0.35f) + p.phase * 1.7f)
+            var pr = baseR; var pg = baseG; var pb = baseB
+            var alpha = p.baseAlpha * twinkle
+
+            // Motes drifting inside any visible light beam catch the beam's color & glint brightly!
+            if (p.layer >= 1 && visLights.isNotEmpty()) {
+                var litBoost = 0f
+                for (l in visLights) {
+                    val ldx = wx - l.x
+                    val ldy = wy - l.y
+                    val d2 = ldx * ldx + ldy * ldy
+                    if (d2 > l.range * l.range) continue
+                    val dist = sqrt(d2)
+                    val ang = atan2(ldy, ldx)
+                    val diff = abs(atan2(sin(ang - l.currentAngleRad(timeSec)), cos(ang - l.currentAngleRad(timeSec))))
+                    if (diff > l.coneHalfAngleRad) continue
+                    val b = l.currentIntensity(timeSec) * (1f - dist / l.range) * (1f - diff / l.coneHalfAngleRad)
+                    if (b > litBoost) {
+                        litBoost = b
+                        pr = pr * 0.35f + l.r * 0.65f
+                        pg = pg * 0.35f + l.g * 0.65f
+                        pb = pb * 0.35f + l.b * 0.65f
+                    }
+                }
+                if (litBoost > 0.02f) {
+                    alpha = min(0.88f, alpha + litBoost * (if (p.layer == 2) 0.14f else 0.56f))
+                }
+            }
+
+            if (p.layer == 2) {
+                // Soft out-of-focus foreground lens bokeh orb
+                renderer.drawSoftGlow(wx, wy, p.size * 2.1f, p.size * 2.1f, pr, pg, pb, alpha)
+            } else {
+                // Soft atmospheric halo + crisp pinpoint dust core so motes read cleanly anywhere!
+                renderer.drawSoftGlow(wx, wy, p.size * 2.5f, p.size * 2.5f, pr, pg, pb, alpha * 0.42f)
+                renderer.drawSoftGlow(wx, wy, p.size * 0.85f, p.size * 0.85f, min(1f, pr + 0.18f), min(1f, pg + 0.18f), min(1f, pb + 0.18f), min(0.95f, alpha * 1.15f))
+            }
         }
 
         renderer.endVolumetricParticles()
