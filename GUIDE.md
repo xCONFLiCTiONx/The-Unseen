@@ -21,25 +21,25 @@ Escape **Area 1051** across the 8 seamless rooms of **Chapter 1**:
 ## Core Mechanics & Survival Tips
 
 ### Stealth, Light & Detection
-- **Light kills your cover:** Overhead spotlights, security cameras, search drones, and enemy flashlights expose you. Standing in bright detection cones fills your exposure gauge.
+- **Light kills your cover:** Overhead spotlights, security cameras, search drones, and enemy flashlights expose you. When spotted, beams turn **yellow** for at least **1.65 seconds** (giving you time to press **`BLEND`** or duck into cover), then flash **red** briefly before firing or sounding the alarm.
 - **Cover & Crouching:** Toggle **DUCK** behind consoles, machinery racks, boulders, barriers, trucks, or barrels. Being crouched inside a hiding zone hides you completely from distant threats and camera cones.
 - **Adaptive Camouflage (`BLEND`):** Hold `BLEND` (`LB` / `LT` / `Q` / `C`) while grounded to bend light around yourself.
   - **Important:** Once you release `BLEND` or run out of energy, it **locks until it recharges back to 100%** (amber ring around the button). Time your blends deliberately.
 - **Cycling Lasers:** Lasers flicker dimly just before turning back on. Use pushed steel crates or power breakers/relays to block or disable them.
 
-### Neural Link & Device Possession (`LINK` / `Y` / `F` / `Tab`)
-While linked, your alien body crouches **exposed** in concentration (**you cannot blend or hide while linked or piloting a robot** — if an enemy spots your body, you die!) and the camera focuses on the linked device:
-- **Cycle Targets:** Push left/right on the Left Stick / D-Pad (or `A`/`D`) or tap directly on any nearby reachable device, robot, or outlet.
+### Neural Link & Device Possession (`LINK` / `Y` / `△` / `F` / `Tab`)
+While linked, your alien body crouches **exposed** in concentration (**you cannot blend or hide while linked or piloting a robot** — if an enemy spots your body, you die!) and the camera focuses on the linked device. Every button stays in the exact same gamepad slot across all devices, cameras, drones, and robots:
+- **Cycle / Scan Targets:** Push left/right on the Left Stick / D-Pad (or `A`/`D`), **drag the screen (or use the Right Stick) to pan around and find devices**, and tap any target directly. Targets too far away are marked **`OUT OF RANGE`** (tapping them flashes the warning).
 - **Device Actions:**
-  - `UNLOCK` / `BECOME` / `WARP` (`A` / `4`): Unlocks sealed doors (some consoles like the Observation Console require holding the link for a few seconds), hijacks a robot, or warps between outlets.
-  - `SHUT OFF` / `BLACKOUT` (`X` / `1`): Temporarily cuts lights/lasers/cameras (watch for backup emergency scanners!).
-  - `LURE` (`LB` / `LT` / `2`): Pings the device or remote wall alarm speaker to draw guards and robots away from doors.
-  - `OVERLOAD` / `EXPLODE` (`RB` / `RT` / `R3` / `3`): Heats up and detonates a device, neutralizing nearby threats and forcing magnetic door locks open on a surge.
+  - `UNLOCK` / `BECOME` / `WARP` (`A` / `✕` / `4`): Unlocks sealed doors (some consoles like the Observation Console require holding the link for a few seconds), hijacks a robot, or warps between outlets.
+  - `LURE` (`X` / `□` / `2`): Pings the device, camera, drone, robot, or remote wall alarm speaker to draw guards and robots away.
+  - `SHUT OFF` / `BLACKOUT` (`LB` / `L1` / `1`): Temporarily cuts lights/lasers/cameras/drones/robots (watch for backup emergency scanners!).
+  - `OVERLOAD` / `EXPLODE` (`RB` / `R1` / `R3` / `3`): Heats up and detonates the device, camera, drone, or robot, neutralizing nearby threats and forcing magnetic door locks open on a surge.
 - **Observation Console:** Requires walking right up next to it and pressing `USE` (`X` / `R3` / `E`) or `LINK` (`Y` / `F`).
 
 ### Hijacking VOLT-MK3 Robots
-- Link to a patrolling **VOLT-MK3** and press `BECOME` (`A` / `4`) to pilot it directly.
-- You can walk straight past enemies in disguise, **walk off elevated catwalk ledges** onto the floor below, trigger `ZAP` (`A` / `X` / `E`), or arm `BLOW UP` (`LT` / `R3` / `3`) to detonate it.
+- Link to a patrolling **VOLT-MK3** and press `BECOME` (`A` / `✕` / `4`) to pilot it directly.
+- You can walk straight past enemies in disguise, **walk off elevated catwalk ledges** onto the floor below, hold `RT` (`R2` / `Shift`) to **RUN**, trigger `ZAP` (`A` / `✕`), ping `LURE` (`X` / `□`), power down (`LB` / `L1`), or arm `BLOW UP` (`RB` / `R1` / `R3` / `3`) to detonate it.
 - **Keep your real body out of sight:** Enemies that spot your exposed alien body will kill you immediately. If another enemy instead witnesses your *possessed robot* attacking, they destroy the robot and eject you back to your body.
 - **Watch the headlamp & close range:** VOLT-MK3 units detect you inside their headlamp beam or right in front of them at close range on the same floor — sneak underneath catwalks, behind them, or behind walls.
 
@@ -59,10 +59,12 @@ While linked, your alien body crouches **exposed** in concentration (**you canno
 
 ## Full Control Reference
 
-- **Normal Mode:** `Left Stick / D-Pad / WASD` Move & Climb · `Right Stick` Camera Peek · `A / Space` Jump · `B / L3 / S` Duck Toggle · `RB / RT / Shift` Hold to Run · `LB / LT / Q / C` Hold to Blend · `X / R3 / E` Use / Release / Warp · `Y / F / Tab` Neural Link · `View (Select)` Specimen Registry · `Menu (Start) / Xbox / Esc` Pause.
-- **Device Link Mode:** `Left Stick / D-Pad L/R` Cycle Target · `Right Stick` Camera Peek · `A / 4` Unlock / Become / Warp · `X / 1` Shut Off / Blackout · `LB / LT / 2` Lure · `RB / RT / R3 / 3` Explode / Overload · `View` Registry · `B / Y / L3 / Start / F / Esc` Disconnect · `Xbox` Pause.
-- **Robot Possess Mode:** `Left Stick / D-Pad L/R` Walk (walk off ledges freely) · `Right Stick` Camera Peek · `RB / RT / Shift` Hold to Run · `A / X / E` Zap · `LT / R3 / 3` Self-Destruct (`BLOW UP`) · `View` Registry · `B / Y / L3 / Start / F / Esc` Release Robot · `Xbox` Pause.
-- **Menus & Overlays:** `Left Stick / Right Stick / D-Pad` Navigate (`Main Menu` includes `Registry`, `Stats & Trophies`, and `Game Jolt`) · `A` Confirm · `B / L3 / Start / Xbox / Esc` Back / Resume · `X` Registry / Game Jolt / Sign In · `Y` Stats / Sync · `R3` Game Jolt / Sign Out · `LB / RB / LT / RT` Registry Pages.
+Every mode uses the same permanent gamepad diamond + shoulder positions:
+
+- **Normal Mode:** `Left Stick / D-Pad / WASD` Move & Climb · `Right Stick` Camera Peek · `A / ✕ / Space` Jump · `B / ○ / L3 / S` Duck Toggle · `RT / R2 / Shift` Hold to Run · `LB / LT / Q / C` Hold to Blend · `X / □ / R3 / E` Use / Release / Warp · `Y / △ / F / Tab` Neural Link · `View (Select)` Registry · `Menu (Start) / Xbox / Esc` Pause.
+- **Device Link Mode:** `Left Stick / D-Pad L/R` Cycle Target · `Right Stick` Camera Peek · `A / ✕ / 4` Unlock / Become / Warp · `X / □ / 2` Lure · `LB / L1 / 1` Shut Off / Blackout / Restore · `RB / R1 / R3 / 3` Explode / Overload · `View` Registry · `B / ○ / Y / △ / L3 / Start / F / Esc` Disconnect · `Xbox` Pause.
+- **Robot Possess Mode:** `Left Stick / D-Pad L/R` Walk (walk off ledges freely) · `Right Stick` Camera Peek · `RT / R2 / Shift` Hold to Run · `A / ✕` Zap · `X / □` Lure · `LB / L1` Power Off · `RB / R1 / R3 / 3` Blow Up · `View` Registry · `B / ○ / Y / △ / L3 / Start / F / Esc` Release Robot · `Xbox` Pause.
+- **Menus & Overlays:** `Left Stick / Right Stick / D-Pad` Navigate (`Main Menu` includes `Registry`, `Stats & Trophies`, and `Game Jolt`) · `A / ✕` Confirm · `B / ○ / L3 / Start / Xbox / Esc` Back / Resume · `X / □` Registry / Game Jolt / Sign In · `Y / △` Stats / Sync · `R3` Game Jolt / Sign Out · `LB / RB / LT / RT` Registry Pages.
 
 ---
 

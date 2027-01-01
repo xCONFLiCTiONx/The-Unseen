@@ -30,14 +30,30 @@ class HeavyEnforcerAI(
     var investigateX: Float = x
     var animTime: Float = 0f
     var isDead: Boolean = false
-    private var chargeTimer: Float = 0.18f
+    private var chargeTimer: Float = RED_PRE_SHOT_DELAY
     private var confirmTimer: Float = 0f
     private var confirmActive: Boolean = false
-    private var confirmMaxDuration: Float = 0.85f
+    private var confirmMaxDuration: Float = YELLOW_CONFIRM_MIN
     private var confirmedMemoryTimer: Float = 0f
     private var lastSeenX: Float = x
     private var lastSeenY: Float = y - 37f
     val animator = SpriteAnimator(sheetMeta)
+
+    val isVisualConfirming: Boolean get() = !isDead && confirmActive
+    val isRedAlert: Boolean get() = !isDead && state == SoldierState.ALERT && confirmedMemoryTimer > 0f
+    val confirmProgress: Float
+        get() = when {
+            isDead -> 0f
+            isRedAlert -> 1f
+            confirmActive -> (1f - confirmTimer / max(YELLOW_CONFIRM_MIN, confirmMaxDuration)).coerceIn(0.05f, 1f)
+            else -> 0f
+        }
+
+    companion object {
+        const val YELLOW_CONFIRM_MIN = 1.70f
+        const val YELLOW_CONFIRM_MAX = 2.45f
+        const val RED_PRE_SHOT_DELAY = 0.55f
+    }
 
     val floodlight = LightSource(
         id = "heavy_flood_$id",
@@ -46,10 +62,11 @@ class HeavyEnforcerAI(
         angleRad = if (facing > 0f) 0.1f else Math.PI.toFloat() - 0.1f,
         coneHalfAngleRad = 0.42f,
         range = 460f,
-        intensity = 1.28f,
+        intensity = 1.22f,
         type = LightType.CONE_FLASHLIGHT,
-        r = 1.0f, g = 0.86f, b = 0.62f,
-        zHeight = 105f
+        r = 0.90f, g = 0.93f, b = 0.96f,
+        zHeight = 105f,
+        canDetectPlayer = false
     )
 
     fun kill() {
@@ -180,10 +197,9 @@ class HeavyEnforcerAI(
                 confirmTimer = 0f
             } else {
                 val distNorm = (dist / 540f).coerceIn(0f, 1f)
-                var baseConfirm = 0.16f + distNorm * distNorm * 1.15f
-                if (seenInFloodlight) baseConfirm *= 0.78f
-                if (player.isCrouching) baseConfirm *= 1.25f
-                baseConfirm = baseConfirm.coerceIn(0.14f, 1.45f)
+                var baseConfirm = YELLOW_CONFIRM_MIN + distNorm * distNorm * (YELLOW_CONFIRM_MAX - YELLOW_CONFIRM_MIN)
+                if (player.isCrouching) baseConfirm += 0.25f
+                baseConfirm = baseConfirm.coerceIn(YELLOW_CONFIRM_MIN, 2.75f)
 
                 if (!confirmActive) {
                     confirmActive = true
@@ -194,15 +210,14 @@ class HeavyEnforcerAI(
                         stateTimer = 4.5f
                     }
                 } else {
-                    confirmMaxDuration = min(confirmMaxDuration, max(0.14f, baseConfirm))
-                    confirmTimer -= dt * (if (seenInFloodlight) 1.25f else 1.0f)
+                    confirmTimer -= dt
                 }
-                suspicion = (1f - confirmTimer / max(0.14f, confirmMaxDuration)).coerceIn(0.15f, 1f)
+                suspicion = (1f - confirmTimer / max(YELLOW_CONFIRM_MIN, confirmMaxDuration)).coerceIn(0.15f, 1f)
                 if (confirmTimer <= 0f) {
                     confirmActive = false
                     confirmedMemoryTimer = 1.85f
                     audio.playSfx("alert_sting", 0.95f)
-                    chargeTimer = 0.18f
+                    chargeTimer = RED_PRE_SHOT_DELAY
                     state = SoldierState.ALERT
                     stateTimer = 5.5f
                 }
@@ -212,7 +227,7 @@ class HeavyEnforcerAI(
                 confirmedMemoryTimer = max(0f, confirmedMemoryTimer - dt)
             }
             if (confirmActive) {
-                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.45f)
+                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.60f)
                 if (confirmTimer >= confirmMaxDuration) confirmActive = false
             }
             suspicion = max(0f, suspicion - dt * 0.25f)
@@ -297,7 +312,7 @@ class HeavyEnforcerAI(
                     }
                     stateTimer = 4.5f
                 } else {
-                    chargeTimer = 0.18f
+                    chargeTimer = RED_PRE_SHOT_DELAY
                     stateTimer -= dt
                     if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.2f }
                 }
@@ -327,10 +342,23 @@ class HeavyEnforcerAI(
         val baseAng = if (facing > 0f) 0.10f else Math.PI.toFloat() - 0.10f
         val sweep = if (state == SoldierState.SEARCH) sin(animTime * 2.2f) * 0.28f else sin(animTime * 1.4f) * 0.05f
         floodlight.angleRad = baseAng + sweep
-        if (state == SoldierState.ALERT && chargeTimer < 0.35f) {
-            floodlight.r = 0.45f; floodlight.g = 0.88f; floodlight.b = 1.0f
-        } else {
-            floodlight.r = 1.0f; floodlight.g = 0.84f; floodlight.b = 0.58f
+        when {
+            state == SoldierState.ALERT -> {
+                floodlight.r = 1.0f; floodlight.g = 0.14f; floodlight.b = 0.10f
+                floodlight.intensity = 1.48f + 0.26f * sin(animTime * 28f)
+            }
+            confirmActive -> {
+                floodlight.r = 1.0f; floodlight.g = 0.86f; floodlight.b = 0.12f
+                floodlight.intensity = 1.38f
+            }
+            state == SoldierState.SUSPICIOUS || state == SoldierState.INVESTIGATE || state == SoldierState.SEARCH -> {
+                floodlight.r = 1.0f; floodlight.g = 0.78f; floodlight.b = 0.24f
+                floodlight.intensity = 1.28f
+            }
+            else -> {
+                floodlight.r = 0.90f; floodlight.g = 0.93f; floodlight.b = 0.96f
+                floodlight.intensity = 1.22f
+            }
         }
     }
 
@@ -391,6 +419,7 @@ class HeavyEnforcerAI(
             renderer.drawContactShadow(x, y + 2f, 88f, 18f, alpha = 0.56f)
         }
         val isAlert = state == SoldierState.ALERT
+        val isYellow = !isAlert && confirmActive
         renderer.drawSprite(
             tex = tex,
             x = x - drawW * 0.5f,
@@ -399,11 +428,11 @@ class HeavyEnforcerAI(
             h = drawH,
             u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
             flipX = facing < 0f,
-            outlineR = if (isAlert) 0.38f else 0.96f,
-            outlineG = if (isAlert) 0.90f else 0.62f,
-            outlineB = if (isAlert) 1.0f else 0.22f,
-            outlineA = if (isAlert) 0.55f else 0.32f,
-            emissiveScale = if (isAlert) 1.85f else 1.25f
+            outlineR = if (isAlert) 1.0f else if (isYellow) 1.0f else 0.96f,
+            outlineG = if (isAlert) 0.18f else if (isYellow) 0.86f else 0.62f,
+            outlineB = if (isAlert) 0.14f else if (isYellow) 0.14f else 0.22f,
+            outlineA = if (isAlert) 0.58f else if (isYellow) 0.48f else 0.32f,
+            emissiveScale = if (isAlert) 1.90f else if (isYellow) 1.55f else 1.25f
         )
     }
 }

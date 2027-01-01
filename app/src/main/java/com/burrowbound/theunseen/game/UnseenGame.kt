@@ -92,13 +92,19 @@ class UnseenGLSurfaceView(
     private var obsFocusBiasX = 0f
     private var obsFocusBiasTimer = 0f
     private var unlockPulseAccum = 0f
-    private var linkBtnCx = 0f; private var linkBtnCy = 0f; private var linkBtnR = 46f
-    private var linkAct1Cx = 0f; private var linkAct1Cy = 0f; private var linkAct1R = 52f // LURE / RUN
-    private var linkAct2Cx = 0f; private var linkAct2Cy = 0f; private var linkAct2R = 52f // SHUT OFF / BLOW UP
-    private var linkAct3Cx = 0f; private var linkAct3Cy = 0f; private var linkAct3R = 56f // EXPLODE / ZAP
-    private var linkAct4Cx = 0f; private var linkAct4Cy = 0f; private var linkAct4R = 62f // UNLOCK / BECOME / WARP
-    private var linkBackCx = 0f; private var linkBackCy = 0f; private var linkBackR = 48f
     private val linkRange = 980f
+    private var linkPanActive = false
+    private var linkPanCamX = 0f
+    private var linkPanCamY = 0f
+    private var linkDragPointerId = -1
+    private var linkDragStartX = 0f
+    private var linkDragStartY = 0f
+    private var linkDragLastX = 0f
+    private var linkDragLastY = 0f
+    private var linkDragMoved = false
+    private var outOfRangeFocusX = 0f
+    private var outOfRangeFocusY = 0f
+    private var outOfRangeTimer = 0f
 
     private var screenW = 1920
     private var screenH = 1080
@@ -199,16 +205,18 @@ class UnseenGLSurfaceView(
     // Mobile controls: sticky duck toggle + strict hold-to-run!
     private var crouchToggled = false
 
-    // Minimalist HUD geometry: 360° analog thumbpad + right-side action cluster
+    // Unified gamepad diamond + shoulder HUD geometry (fixed positions across ALL gameplay modes!)
     private var joyBaseCx = 0f; private var joyBaseCy = 0f
     private var joyOuterR = 88f; private var joyKnobR = 36f
     private var joyPointerId = -1
     private var touchJoyX = 0f; private var touchJoyY = 0f
-    private var jumpCx = 0f; private var jumpCy = 0f; private var jumpR = 64f
-    private var duckCx = 0f; private var duckCy = 0f; private var duckR = 52f
-    private var runCx = 0f; private var runCy = 0f; private var runR = 48f
-    private var useCx = 0f; private var useCy = 0f; private var useR = 46f
-    private var camoCx = 0f; private var camoCy = 0f; private var camoR = 48f
+    private var btnACx = 0f; private var btnACy = 0f; private var btnFaceR = 58f // Bottom: A/✕ (Jump / Primary / Zap)
+    private var btnBCx = 0f; private var btnBCy = 0f                            // Right:  B/○ (Duck / Back)
+    private var btnXCx = 0f; private var btnXCy = 0f                            // Left:   X/□ (Use / Lure)
+    private var btnYCx = 0f; private var btnYCy = 0f                            // Top:    Y/△ (Link / Unlink)
+    private var btnLbCx = 0f; private var btnLbCy = 0f; private var btnShR = 54f // Top-left:  LB/L1 (Blend / Power)
+    private var btnRbCx = 0f; private var btnRbCy = 0f                           // Top-right: RB/R1 (Explode / Blow Up)
+    private var btnRtCx = 0f; private var btnRtCy = 0f; private var btnRtR = 52f // Trigger:   RT/R2 (Run hold)
     private var pauseCx = 0f; private var pauseCy = 0f; private var pauseR = 30f
 
     private var uiBitmap: Bitmap? = null
@@ -564,6 +572,7 @@ class UnseenGLSurfaceView(
         closeCallFlash = max(0f, closeCallFlash - dt * 2.8f)
         glitchSpike = max(0f, glitchSpike - dt * 2.4f)
         possessBoltTimer = max(0f, possessBoltTimer - dt)
+        if (outOfRangeTimer > 0f) outOfRangeTimer = max(0f, outOfRangeTimer - dt)
         if (waveAge < waveDuration) waveAge += dt
         if (toastTimer > 0f) toastTimer -= dt
         updateVisionPulses(dt)
@@ -616,6 +625,7 @@ class UnseenGLSurfaceView(
                 obsFocusBiasX = 0f
                 obsFocusBiasTimer = 0f
                 linkAutoReleaseTimer = 0f
+                resetLinkPanState()
             }
             controlMode = ControlMode.ALIEN
             possessedRobot?.startReboot()
@@ -801,14 +811,27 @@ class UnseenGLSurfaceView(
             if (cycDir != 0 && (cycDir != linkCyclePrevDir || linkCycleCooldown <= 0f)) {
                 refreshLinkTargets()
                 if (linkTargets.isNotEmpty()) {
+                    linkPanActive = false
                     linkIdx = (linkIdx + cycDir + linkTargets.size) % linkTargets.size
                     audio.playSfx("switch_throw", 0.32f, cycDir * 0.4f, 1.55f)
                     glitchSpike = max(glitchSpike, 0.24f)
                     currentLinkFocusPoint()?.let { (fx, fy) ->
                         possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.28f
                     }
+                } else {
+                    showToast("OUT OF RANGE")
                 }
                 linkCycleCooldown = 0.32f
+            }
+            // Right-stick free scan panning inside control mode!
+            if (abs(rJoyX) > 0.01f || abs(rJoyY) > 0.01f) {
+                if (!linkPanActive) {
+                    linkPanActive = true
+                    linkPanCamX = camX
+                    linkPanCamY = camY
+                }
+                linkPanCamX = (linkPanCamX + rJoyX * 620f * dt).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                linkPanCamY = (linkPanCamY + rJoyY * 360f * dt).coerceIn(55f, 195f)
             }
             linkCyclePrevDir = cycDir
             if (input.interactPressed) {
@@ -894,7 +917,8 @@ class UnseenGLSurfaceView(
         val alienVulnerable = (controlMode != ControlMode.OUTLET_WARP)
         if (alienVulnerable && !player.isHidden && !player.isCamouflaged && detectLight > 0.36f) {
             val postureRate = if (player.isCrouching) 0.72f else 1.0f
-            val rate = (0.26f + detectLight * 0.38f) * postureRate
+            // >= 1.70s YELLOW warning (0..0.75) followed by ~0.57s RED lock (0.75..1.0) before capture!
+            val rate = (0.24f + detectLight * 0.20f) * postureRate
             player.lightExposure = min(1f, player.lightExposure + dt * rate)
             if (player.lightExposure >= 1f) {
                 player.isCaptured = true
@@ -1214,8 +1238,14 @@ class UnseenGLSurfaceView(
             atmosphere.emitImpactSparks(level.obsShift + 10940f, level.floorY - 118f, count = 18)
             audio.playSfx("unlock_chime", 0.78f, 0.35f, 1.28f)
             // Rescued ally softly scrambles nearby forest drone/camera lock to help you escape!
-            level.drones.firstOrNull { it.id == "drone_forest" }?.let { it.detectProgress = max(0f, it.detectProgress - 0.8f) }
-            level.cameras.firstOrNull { it.id == "cam_ext_tower2" }?.let { it.detectProgress = 0f }
+            level.drones.firstOrNull { it.id == "drone_forest" }?.let {
+                it.detectProgress = max(0f, it.detectProgress - 0.8f)
+                it.redLockActive = false
+            }
+            level.cameras.firstOrNull { it.id == "cam_ext_tower2" }?.let {
+                it.detectProgress = 0f
+                it.redLockActive = false
+            }
         }
 
         // Room transition & Ghost Performance tracking (never based on seconds invisible!)
@@ -1257,16 +1287,23 @@ class UnseenGLSurfaceView(
         val peekX = rJoyX * 145f
         val peekY = rJoyY * 65f
         if (controlMode == ControlMode.DEVICE_LINK) {
-            val focus = currentLinkFocusPoint()
-            val curDev = (currentLinkTarget() as? LinkTarget.Device)?.dev
-            if (focus != null) {
-                val offsetX = if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) {
-                    155f + obsFocusBiasX * 0.50f
-                } else 0f
-                val targetCamX = (focus.first + offsetX + peekX - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
-                val targetCamY = (focus.second + peekY - viewH * (if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) 0.58f else 0.48f)).coerceIn(55f, 195f)
-                camX += (targetCamX - camX) * min(1f, dt * 6.8f)
-                camY += (targetCamY - camY) * min(1f, dt * 6.0f)
+            if (linkPanActive) {
+                val targetCamX = linkPanCamX.coerceIn(0f, max(0f, level.worldWidth - viewW))
+                val targetCamY = linkPanCamY.coerceIn(55f, 195f)
+                camX += (targetCamX - camX) * min(1f, dt * 16f)
+                camY += (targetCamY - camY) * min(1f, dt * 16f)
+            } else {
+                val focus = currentLinkFocusPoint()
+                val curDev = (currentLinkTarget() as? LinkTarget.Device)?.dev
+                if (focus != null) {
+                    val offsetX = if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) {
+                        155f + obsFocusBiasX * 0.50f
+                    } else 0f
+                    val targetCamX = (focus.first + offsetX - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                    val targetCamY = (focus.second - viewH * (if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) 0.58f else 0.48f)).coerceIn(55f, 195f)
+                    camX += (targetCamX - camX) * min(1f, dt * 6.8f)
+                    camY += (targetCamY - camY) * min(1f, dt * 6.0f)
+                }
             }
         } else if (controlMode == ControlMode.ROBOT_POSSESS && possessedRobot != null) {
             val vr = possessedRobot!!
@@ -1342,12 +1379,39 @@ class UnseenGLSurfaceView(
         }
     }
 
-    private fun enterLinkMode() {
-        refreshLinkTargets()
-        if (linkTargets.isEmpty()) {
-            showToast("NO DEVICES IN RANGE")
-            return
+    private fun resetLinkPanState() {
+        linkPanActive = false
+        linkDragPointerId = -1
+        linkDragMoved = false
+        outOfRangeTimer = 0f
+    }
+
+    private fun outOfRangeTargets(): List<LinkTarget> {
+        val inRangeKeys = linkTargets.mapTo(HashSet()) {
+            when (it) {
+                is LinkTarget.Device -> "d:${it.dev.id}"
+                is LinkTarget.Robot -> "r:${it.robot.id}"
+                is LinkTarget.Outlet -> "o:${it.outlet.id}"
+            }
         }
+        val list = mutableListOf<LinkTarget>()
+        for (dev in level.devices) {
+            if (dev.exploded) continue
+            if ("d:${dev.id}" !in inRangeKeys) list += LinkTarget.Device(dev)
+        }
+        for (vr in level.voltRobots) {
+            if (vr.isDead) continue
+            if ("r:${vr.id}" !in inRangeKeys) list += LinkTarget.Robot(vr)
+        }
+        for (o in level.outlets) {
+            if ("o:${o.id}" !in inRangeKeys) list += LinkTarget.Outlet(o)
+        }
+        return list
+    }
+
+    private fun enterLinkMode() {
+        resetLinkPanState()
+        refreshLinkTargets()
         // Prioritize nearby Observation Console directly when approached!
         val obsIdx = linkTargets.indexOfFirst {
             it is LinkTarget.Device && it.dev.kind == DeviceKind.OBSERVATION_CONSOLE && !it.dev.exploded && it.dev.isPlayerInRange(player.x, player.y)
@@ -1364,6 +1428,13 @@ class UnseenGLSurfaceView(
         obsFocusBiasX = 0f
         obsFocusBiasTimer = 0f
         audio.playSfx("link_enter", 0.72f)
+        if (linkTargets.isEmpty()) {
+            linkPanActive = true
+            linkPanCamX = camX
+            linkPanCamY = camY
+            showToast("OUT OF RANGE — DRAG TO SCAN")
+            return
+        }
         currentLinkFocusPoint()?.let { (fx, fy) ->
             triggerRefractionWave(player.centerX(), player.centerY(), strength = 0.72f, dur = 0.52f, r = 0.22f, g = 0.90f, b = 1.0f)
             possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.42f
@@ -1392,6 +1463,7 @@ class UnseenGLSurfaceView(
             unlockPulseAccum = 0f
             obsFocusBiasX = 0f
             obsFocusBiasTimer = 0f
+            resetLinkPanState()
             controlMode = ControlMode.ALIEN
             linkAutoReleaseTimer = 0f
             audio.playSfx("link_exit", 0.65f)
@@ -1663,9 +1735,9 @@ class UnseenGLSurfaceView(
                     } else {
                         unlockDeviceDoors(t.dev)
                     }
-                } else {
-                    triggerLinkLure()
                 }
+                // Cameras, drones, and relays have no primary unlock/become action —
+                // LURE always stays consistently on X / □ instead of shifting onto A / ✕!
             }
             is LinkTarget.Robot -> {
                 if (!t.robot.isDead) {
@@ -2673,6 +2745,49 @@ class UnseenGLSurfaceView(
                     c.drawText(t.label, sx, sy - half - 10f, lblP)
                 }
             }
+
+            // Show OUT OF RANGE brackets on devices, robots & outlets beyond link range (or proximity-gated)!
+            val oorLblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = h * 0.017f
+                typeface = stencilType
+                letterSpacing = 0.14f
+                setShadowLayer(6f, 0f, 2f, Color.argb(220, 0, 0, 0))
+            }
+            for (t in outOfRangeTargets()) {
+                val sx = (t.x - cX) * scale
+                val sy = (t.y - cY) * scale
+                if (sx < -120f || sx > screenW + 120f || sy < -100f || sy > screenH + 100f) continue
+                val isFlashed = outOfRangeTimer > 0f && hypot(t.x - outOfRangeFocusX, t.y - outOfRangeFocusY) < 20f
+                val pulse = if (isFlashed) (0.65f + 0.35f * sin(timeSec * 22f)) else 1f
+                val half = (if (isFlashed) 36f else 28f) * scale
+                val col = if (isFlashed) {
+                    Color.argb((235 * pulse).toInt(), 255, 88, 66)
+                } else {
+                    Color.argb(150, 232, 108, 76)
+                }
+                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = col
+                    style = Paint.Style.STROKE
+                    strokeWidth = if (isFlashed) 3.0f else 1.8f
+                    strokeCap = Paint.Cap.ROUND
+                    pathEffect = DashPathEffect(floatArrayOf(8f * scale, 6f * scale), 0f)
+                }
+                val arm = half * 0.38f
+                c.drawLine(sx - half, sy - half, sx - half + arm, sy - half, bp)
+                c.drawLine(sx - half, sy - half, sx - half, sy - half + arm, bp)
+                c.drawLine(sx + half, sy - half, sx + half - arm, sy - half, bp)
+                c.drawLine(sx + half, sy - half, sx + half, sy - half + arm, bp)
+                c.drawLine(sx - half, sy + half, sx - half + arm, sy + half, bp)
+                c.drawLine(sx - half, sy + half, sx - half, sy + half - arm, bp)
+                c.drawLine(sx + half, sy + half, sx + half - arm, sy + half, bp)
+                c.drawLine(sx + half, sy + half, sx + half, sy + half - arm, bp)
+
+                lblP.color = col
+                c.drawText(t.label, sx, sy - half - 10f, lblP)
+                oorLblP.color = Color.argb(if (isFlashed) 250 else 195, 255, 112, 86)
+                c.drawText("OUT OF RANGE", sx, sy + half + oorLblP.textSize + 6f, oorLblP)
+            }
         }
     }
 
@@ -2686,44 +2801,23 @@ class UnseenGLSurfaceView(
         joyBaseCx = pad + joyOuterR + unit * 0.012f
         joyBaseCy = h - pad - joyOuterR - unit * 0.012f
 
-        // Bottom-right ergonomic action cluster (Normal Alien mode)
-        jumpR = unit * 0.084f
-        duckR = unit * 0.066f
-        runR = unit * 0.066f
-        useR = unit * 0.058f
-        camoR = unit * 0.060f
-        linkBtnR = unit * 0.060f
+        // Right-side permanent gamepad diamond + shoulder row (never moves between modes!)
+        btnFaceR = unit * 0.056f
+        btnShR = unit * 0.052f
+        btnRtR = unit * 0.050f
+        val diamondR = unit * 0.118f
+        val dCx = w - pad - btnFaceR - diamondR
+        val dCy = h - pad - btnFaceR - diamondR
 
-        jumpCx = w - pad - jumpR
-        jumpCy = h - pad - jumpR
-        duckCx = jumpCx - jumpR - duckR - unit * 0.022f
-        duckCy = h - pad - duckR - unit * 0.008f
-        camoCx = duckCx - duckR - camoR - unit * 0.020f
-        camoCy = h - pad - camoR - unit * 0.010f
-        useCx = jumpCx - unit * 0.010f
-        useCy = jumpCy - jumpR - useR - unit * 0.022f
-        runCx = duckCx + unit * 0.008f
-        runCy = duckCy - duckR - runR - unit * 0.022f
-        linkBtnCx = camoCx + unit * 0.008f
-        linkBtnCy = camoCy - camoR - linkBtnR - unit * 0.022f
+        btnACx = dCx;            btnACy = dCy + diamondR  // Bottom: A / ✕
+        btnBCx = dCx + diamondR; btnBCy = dCy             // Right:  B / ○
+        btnXCx = dCx - diamondR; btnXCy = dCy             // Left:   X / □
+        btnYCx = dCx;            btnYCy = dCy - diamondR  // Top:    Y / △
 
-        // Link / Robot Possess action deck (same clean bottom-right ergonomic arc!)
-        linkAct4R = unit * 0.080f
-        linkAct3R = unit * 0.068f
-        linkAct2R = unit * 0.062f
-        linkAct1R = unit * 0.062f
-        linkBackR = unit * 0.058f
-
-        linkAct4Cx = w - pad - linkAct4R
-        linkAct4Cy = h - pad - linkAct4R
-        linkAct3Cx = linkAct4Cx - linkAct4R - linkAct3R - unit * 0.022f
-        linkAct3Cy = h - pad - linkAct3R - unit * 0.006f
-        linkAct2Cx = linkAct3Cx - linkAct3R - linkAct2R - unit * 0.020f
-        linkAct2Cy = h - pad - linkAct2R - unit * 0.010f
-        linkAct1Cx = linkAct3Cx + unit * 0.006f
-        linkAct1Cy = linkAct3Cy - linkAct3R - linkAct1R - unit * 0.022f
-        linkBackCx = linkAct4Cx - unit * 0.008f
-        linkBackCy = linkAct4Cy - linkAct4R - linkBackR - unit * 0.022f
+        val shY = dCy - diamondR - btnFaceR - btnShR * 0.90f
+        btnLbCx = btnXCx; btnLbCy = shY                   // Top-left shoulder:  LB / L1
+        btnRbCx = btnBCx; btnRbCy = shY                   // Top-right shoulder: RB / R1
+        btnRtCx = btnBCx; btnRtCy = shY - btnShR - btnRtR - unit * 0.024f // Trigger: RT / R2
 
         // Top-right pause
         pauseR = unit * 0.032f
@@ -2745,121 +2839,169 @@ class UnseenGLSurfaceView(
                 color = Color.argb(230, 128, 236, 252)
                 textAlign = Paint.Align.CENTER; textSize = unit * 0.024f; letterSpacing = 0.20f; typeface = stencilType
             }
-            val subLbl = when (t) {
-                is LinkTarget.Device -> when {
-                    t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && t.dev.unlocking -> "UNLOCKING DOOR ${(t.dev.unlockProgress * 100f).toInt()}% — HOLD CONNECTION"
-                    t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && t.dev.blackoutTimer > 0f -> "OBSERVATION CONSOLE  (BACKUP ${ceil(t.dev.blackoutTimer).toInt()}S)"
-                    t.dev.kind == DeviceKind.OBSERVATION_CONSOLE -> "OBSERVATION CONSOLE"
-                    else -> "LINKED: ${t.label}  (< / > CYCLE)"
+            val subLbl = when {
+                linkTargets.isEmpty() -> "OUT OF RANGE — DRAG SCREEN TO SCAN"
+                linkPanActive -> "SCANNING — TAP DEVICE  (DRAG / < >)"
+                else -> when (t) {
+                    is LinkTarget.Device -> when {
+                        t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && t.dev.unlocking -> "UNLOCKING DOOR ${(t.dev.unlockProgress * 100f).toInt()}% — HOLD CONNECTION"
+                        t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && t.dev.blackoutTimer > 0f -> "OBSERVATION CONSOLE  (BACKUP ${ceil(t.dev.blackoutTimer).toInt()}S)"
+                        t.dev.kind == DeviceKind.OBSERVATION_CONSOLE -> "OBSERVATION CONSOLE"
+                        else -> "LINKED: ${t.label}  (DRAG / < >)"
+                    }
+                    is LinkTarget.Robot -> "UNIT: VOLT-MK3  (DRAG / < >)"
+                    is LinkTarget.Outlet -> "OUTLET: ${t.label}  (DRAG / < >)"
+                    null -> "OUT OF RANGE — DRAG SCREEN TO SCAN"
                 }
-                is LinkTarget.Robot -> "UNIT: VOLT-MK3  (< / > CYCLE)"
-                is LinkTarget.Outlet -> "OUTLET: ${t.label}  (< / > CYCLE)"
-                null -> "SCANNING..."
             }
             c.drawText(subLbl, w * 0.5f, h - pad - unit * 0.020f, bannerP)
 
-            drawCircleActionBtn(c, linkBackCx, linkBackCy, linkBackR, "BACK", pressed = false, active = false, iconType = 1)
+            // Fixed gamepad layout: Y=UNLINK, B=BACK, X=LURE, A=PRIMARY, LB=POWER, RB=EXPLODE
+            drawCircleActionBtn(c, btnYCx, btnYCy, btnFaceR, "UNLINK", pressed = false, active = true, iconType = 9, activeColor = Color.rgb(92, 226, 252), badge = "Y")
+            drawCircleActionBtn(c, btnBCx, btnBCy, btnFaceR, "BACK", pressed = false, active = false, iconType = 1, badge = "B")
             when (t) {
                 is LinkTarget.Device -> {
                     val isObs = t.dev.kind == DeviceKind.OBSERVATION_CONSOLE
-                    if (t.dev.canUnlock) {
-                        val uLbl = if (t.dev.unlocking) "${(t.dev.unlockProgress * 100f).toInt()}%" else "UNLOCK"
-                        drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, uLbl, pressed = t.dev.unlocking, active = true, iconType = 2, activeColor = Color.rgb(66, 232, 148))
-                    } else {
-                        drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "LURE", pressed = false, active = t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252))
+                    val aLbl = when {
+                        t.dev.canUnlock && t.dev.unlocking -> "${(t.dev.unlockProgress * 100f).toInt()}%"
+                        t.dev.canUnlock -> "UNLOCK"
+                        else -> "—"
                     }
-                    if (t.dev.canUnlock) {
-                        drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "LURE", pressed = false, active = t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252))
-                    }
+                    drawCircleActionBtn(c, btnACx, btnACy, btnFaceR, aLbl, pressed = t.dev.unlocking, active = t.dev.canUnlock, iconType = 2, activeColor = Color.rgb(66, 232, 148), badge = "A", enabled = t.dev.canUnlock)
+                    drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, "LURE", pressed = false, active = t.dev.canLure && t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252), badge = "X", enabled = t.dev.canLure)
                     val pwrLbl = when {
+                        !t.dev.canShutdown -> "—"
                         isObs && t.dev.poweredOff -> "RESTORE"
                         isObs -> "BLACKOUT"
                         t.dev.poweredOff -> "PWR ON"
                         else -> "SHUT OFF"
                     }
-                    drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, pwrLbl, pressed = false, active = t.dev.poweredOff, iconType = 7, activeColor = if (isObs && t.dev.poweredOff) Color.rgb(252, 134, 62) else Color.rgb(122, 198, 220))
+                    drawCircleActionBtn(c, btnLbCx, btnLbCy, btnShR, pwrLbl, pressed = false, active = t.dev.canShutdown && t.dev.poweredOff, iconType = 7, activeColor = if (isObs && t.dev.poweredOff) Color.rgb(252, 134, 62) else Color.rgb(122, 198, 220), badge = "LB", enabled = t.dev.canShutdown)
                     val exLbl = when {
                         t.dev.overheating -> "ARMED!"
                         isObs -> "OVERLOAD"
                         else -> "EXPLODE"
                     }
-                    drawCircleActionBtn(c, linkAct3Cx, linkAct3Cy, linkAct3R, exLbl, pressed = false, active = t.dev.canExplode || t.dev.overheating, iconType = 8, activeColor = Color.rgb(252, 96, 52))
+                    drawCircleActionBtn(c, btnRbCx, btnRbCy, btnShR, exLbl, pressed = false, active = t.dev.canExplode || t.dev.overheating, iconType = 8, activeColor = Color.rgb(252, 96, 52), badge = "RB", enabled = t.dev.canExplode || t.dev.overheating)
                 }
                 is LinkTarget.Robot -> {
-                    drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "BECOME", pressed = false, active = true, iconType = 9, activeColor = Color.rgb(64, 240, 206))
-                    drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "LURE", pressed = false, active = true, iconType = 6, activeColor = Color.rgb(92, 226, 252))
-                    drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, "SHUT OFF", pressed = false, active = false, iconType = 7, activeColor = Color.rgb(122, 198, 220))
-                    drawCircleActionBtn(c, linkAct3Cx, linkAct3Cy, linkAct3R, if (t.robot.overheating) "ARMED!" else "EXPLODE", pressed = false, active = true, iconType = 8, activeColor = Color.rgb(252, 96, 52))
+                    drawCircleActionBtn(c, btnACx, btnACy, btnFaceR, "BECOME", pressed = false, active = true, iconType = 9, activeColor = Color.rgb(64, 240, 206), badge = "A")
+                    drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, "LURE", pressed = false, active = true, iconType = 6, activeColor = Color.rgb(92, 226, 252), badge = "X")
+                    drawCircleActionBtn(c, btnLbCx, btnLbCy, btnShR, "SHUT OFF", pressed = false, active = false, iconType = 7, activeColor = Color.rgb(122, 198, 220), badge = "LB")
+                    drawCircleActionBtn(c, btnRbCx, btnRbCy, btnShR, if (t.robot.overheating) "ARMED!" else "EXPLODE", pressed = false, active = true, iconType = 8, activeColor = Color.rgb(252, 96, 52), badge = "RB")
                 }
                 is LinkTarget.Outlet -> {
                     val nearAny = level.outlets.any { hypot(player.x - it.x, (player.y - 32f) - it.y) <= 130f }
-                    drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, if (nearAny) "WARP" else "NO SRC", pressed = false, active = nearAny, iconType = 10, activeColor = Color.rgb(96, 224, 255))
+                    drawCircleActionBtn(c, btnACx, btnACy, btnFaceR, if (nearAny) "WARP" else "NO SRC", pressed = false, active = nearAny, iconType = 10, activeColor = Color.rgb(96, 224, 255), badge = "A", enabled = nearAny)
+                    drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, "—", pressed = false, active = false, iconType = 6, badge = "X", enabled = false)
+                    drawCircleActionBtn(c, btnLbCx, btnLbCy, btnShR, "—", pressed = false, active = false, iconType = 7, badge = "LB", enabled = false)
+                    drawCircleActionBtn(c, btnRbCx, btnRbCy, btnShR, "—", pressed = false, active = false, iconType = 8, badge = "RB", enabled = false)
                 }
                 null -> {}
             }
         } else if (controlMode == ControlMode.ROBOT_POSSESS) {
-            val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - linkAct1Cx, it.y - linkAct1Cy) <= linkAct1R * 1.25f } ||
-                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld
+            val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - btnRtCx, it.y - btnRtCy) <= btnRtR * 1.25f } ||
+                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld
             val bannerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(230, 88, 248, 210)
                 textAlign = Paint.Align.CENTER; textSize = unit * 0.023f; letterSpacing = 0.20f; typeface = stencilType
             }
             c.drawText("PILOTING VOLT-MK3 — DON'T GET SEEN ATTACKING", w * 0.5f, h - pad - unit * 0.020f, bannerP)
-            drawCircleActionBtn(c, linkBackCx, linkBackCy, linkBackR, "BACK", pressed = false, active = false, iconType = 1)
-            drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
-            drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, "BLOW UP", pressed = false, active = true, iconType = 8, activeColor = Color.rgb(252, 96, 52))
-            drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "ZAP", pressed = false, active = true, iconType = 10, activeColor = Color.rgb(72, 232, 255))
+            // Exact same gamepad diamond + shoulders!
+            drawCircleActionBtn(c, btnYCx, btnYCy, btnFaceR, "UNLINK", pressed = false, active = true, iconType = 9, activeColor = Color.rgb(92, 226, 252), badge = "Y")
+            drawCircleActionBtn(c, btnBCx, btnBCy, btnFaceR, "BACK", pressed = false, active = false, iconType = 1, badge = "B")
+            drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, "LURE", pressed = false, active = true, iconType = 6, activeColor = Color.rgb(92, 226, 252), badge = "X")
+            drawCircleActionBtn(c, btnACx, btnACy, btnFaceR, "ZAP", pressed = false, active = true, iconType = 10, activeColor = Color.rgb(72, 232, 255), badge = "A")
+            drawCircleActionBtn(c, btnLbCx, btnLbCy, btnShR, "PWR OFF", pressed = false, active = false, iconType = 7, activeColor = Color.rgb(122, 198, 220), badge = "LB")
+            drawCircleActionBtn(c, btnRbCx, btnRbCy, btnShR, if (possessedRobot?.overheating == true) "ARMED!" else "BLOW UP", pressed = false, active = true, iconType = 8, activeColor = Color.rgb(252, 96, 52), badge = "RB")
+            drawCircleActionBtn(c, btnRtCx, btnRtCy, btnRtR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62), badge = "RT")
         } else {
             val nearOutlet = level.outlets.any { it.isNear(player.x, player.y) }
-            val jumpHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - jumpCx, it.y - jumpCy) <= jumpR * 1.15f }
-            val useHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - useCx, it.y - useCy) <= useR * 1.15f }
-            val camoHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - camoCx, it.y - camoCy) <= camoR * 1.15f } || input.camoHeld
-            val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - runCx, it.y - runCy) <= runR * 1.25f } ||
-                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld
+            val jumpHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - btnACx, it.y - btnACy) <= btnFaceR * 1.15f }
+            val useHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - btnXCx, it.y - btnXCy) <= btnFaceR * 1.15f }
+            val camoHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - btnLbCx, it.y - btnLbCy) <= btnShR * 1.20f } || input.camoHeld
+            val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - btnRtCx, it.y - btnRtCy) <= btnRtR * 1.25f } ||
+                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld
 
-            drawCircleActionBtn(c, jumpCx, jumpCy, jumpR, "JUMP", pressed = jumpHeld, active = false, iconType = 0)
-            drawCircleActionBtn(c, duckCx, duckCy, duckR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1)
-            drawCircleActionBtn(c, runCx, runCy, runR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
+            val nearChamber = level.chambers.any { !it.released && it.isNear(player.x, player.y) }
+            val nearConsole = level.devices.any { it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y) }
             val camoLbl = when {
                 player.isCamouflaged -> "BLENDED"
                 player.camoDepletedLock -> "CHARGE"
                 else -> "BLEND"
             }
-            drawCircleActionBtn(c, camoCx, camoCy, camoR, camoLbl, pressed = camoHeld && !player.camoDepletedLock, active = player.camoAmount > 0.2f, iconType = 4)
+
+            // Exact same gamepad diamond + shoulders!
+            drawCircleActionBtn(c, btnACx, btnACy, btnFaceR, "JUMP", pressed = jumpHeld, active = false, iconType = 0, badge = "A")
+            drawCircleActionBtn(c, btnBCx, btnBCy, btnFaceR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1, badge = "B")
+            drawCircleActionBtn(c, btnXCx, btnXCy, btnFaceR, if (nearChamber) "RELEASE" else if (nearConsole) "CONSOLE" else if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearChamber || nearOutlet || nearConsole, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = if (nearChamber) Color.rgb(74, 240, 198) else Color.rgb(96, 228, 255), badge = "X")
+            drawCircleActionBtn(c, btnYCx, btnYCy, btnFaceR, "LINK", pressed = false, active = nearConsole, iconType = 9, activeColor = Color.rgb(92, 226, 252), badge = "Y")
+            drawCircleActionBtn(c, btnLbCx, btnLbCy, btnShR, camoLbl, pressed = camoHeld && !player.camoDepletedLock, active = player.camoAmount > 0.2f, iconType = 4, badge = "LB")
             // Adaptive Camouflage energy arc around BLEND button (amber while locked waiting for 100% recharge!)
             if (player.camoEnergy < 0.999f || player.camoAmount > 0.05f || player.camoDepletedLock) {
-                val rr = camoR + 4.5f
+                val rr = btnShR + 4.5f
                 val arcCol = if (player.camoDepletedLock || player.camoEnergy < 0.28f) Color.argb(235, 252, 134, 62) else Color.argb(225, 100, 224, 198)
-                c.drawArc(RectF(camoCx - rr, camoCy - rr, camoCx + rr, camoCy + rr), -90f, player.camoEnergy.coerceIn(0f, 1f) * 360f, false,
+                c.drawArc(RectF(btnLbCx - rr, btnLbCy - rr, btnLbCx + rr, btnLbCy + rr), -90f, player.camoEnergy.coerceIn(0f, 1f) * 360f, false,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { color = arcCol; style = Paint.Style.STROKE; strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND })
             }
-            val nearChamber = level.chambers.any { !it.released && it.isNear(player.x, player.y) }
-            val nearConsole = level.devices.any { it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y) }
-            drawCircleActionBtn(c, linkBtnCx, linkBtnCy, linkBtnR, "LINK", pressed = false, active = nearConsole, iconType = 9, activeColor = Color.rgb(92, 226, 252))
-            drawCircleActionBtn(c, useCx, useCy, useR, if (nearChamber) "RELEASE" else if (nearConsole) "CONSOLE" else if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearChamber || nearOutlet || nearConsole, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = if (nearChamber) Color.rgb(74, 240, 198) else Color.rgb(96, 228, 255))
+            drawCircleActionBtn(c, btnRtCx, btnRtCy, btnRtR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62), badge = "RT")
         }
 
         // --- TOP-RIGHT PAUSE ---
         drawCircleActionBtn(c, pauseCx, pauseCy, pauseR, "II", pressed = false, active = false, iconType = -1)
 
-        // Diegetic Exposure / Lock Bar (top-center)
-        var maxCam = 0f
-        for (cam in level.cameras) maxCam = max(maxCam, cam.detectProgress)
-        var maxDrone = 0f
-        for (dr in level.drones) maxDrone = max(maxDrone, dr.detectProgress)
-        val exposure = max(player.lightExposure, max(maxCam, maxDrone))
-        if (exposure > 0.06f && !player.isDead && !player.isCaptured) {
+        // Diegetic Exposure / Lock Bar (top-center) — reflects ALL enemy lights & beams:
+        // Vivid YELLOW during >= 1.65s warning window, pulsing RED when locked & about to shoot!
+        var maxExposure = player.lightExposure
+        var maxRed = player.lightExposure >= 0.75f
+        var maxLbl = if (maxRed) "EXPOSED — LOCKED" else "EXPOSED IN LIGHT"
+        for (cam in level.cameras) {
+            val p = if (cam.redLockActive) 1f else cam.detectProgress
+            if (p > maxExposure || (cam.redLockActive && !maxRed)) {
+                maxExposure = max(maxExposure, p)
+                maxRed = cam.redLockActive
+                maxLbl = if (cam.redLockActive) "CAMERA LOCK" else "CAMERA SPOTTED"
+            }
+        }
+        for (dr in level.drones) {
+            val p = if (dr.redLockActive) 1f else dr.detectProgress
+            if (p > maxExposure || (dr.redLockActive && !maxRed)) {
+                maxExposure = max(maxExposure, p)
+                maxRed = dr.redLockActive
+                maxLbl = if (dr.redLockActive) "DRONE LOCK" else "DRONE SPOTTED"
+            }
+        }
+        for (s in level.soldiers) {
+            val p = s.confirmProgress
+            if (p > maxExposure || (s.isRedAlert && !maxRed)) {
+                maxExposure = max(maxExposure, p)
+                maxRed = s.isRedAlert
+                maxLbl = if (s.isRedAlert) "GUARD LOCK" else "GUARD SPOTTED"
+            }
+        }
+        for (vr in level.voltRobots) {
+            val p = vr.confirmProgress
+            if (p > maxExposure || (vr.isRedAlert && !maxRed)) {
+                maxExposure = max(maxExposure, p)
+                maxRed = vr.isRedAlert
+                maxLbl = if (vr.isRedAlert) "ROBOT LOCK" else "ROBOT SPOTTED"
+            }
+        }
+        for (he in level.heavies) {
+            val p = he.confirmProgress
+            if (p > maxExposure || (he.isRedAlert && !maxRed)) {
+                maxExposure = max(maxExposure, p)
+                maxRed = he.isRedAlert
+                maxLbl = if (he.isRedAlert) "ENFORCER LOCK" else "ENFORCER SPOTTED"
+            }
+        }
+        if (maxExposure > 0.04f && !player.isDead && !player.isCaptured) {
             val barW = unit * 0.30f; val barH = unit * 0.013f
             val bx = (w - barW) * 0.5f; val by = pad + unit * 0.018f
-            val fillCol = if (exposure > 0.65f) Color.argb(235, 245, 72, 58) else Color.argb(220, 242, 178, 72)
+            val fillCol = if (maxRed) Color.argb(245, 245, 58, 48) else Color.argb(240, 252, 214, 46)
             c.drawRoundRect(bx, by, bx + barW, by + barH, barH * 0.5f, barH * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 12, 16, 20) })
-            c.drawRoundRect(bx, by, bx + barW * exposure.coerceIn(0f, 1f), by + barH, barH * 0.5f, barH * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillCol })
-            val lbl = when {
-                maxDrone >= maxCam && maxDrone > player.lightExposure -> "DRONE LOCK"
-                maxCam > player.lightExposure -> "CAMERA LOCK"
-                else -> "EXPOSED IN LIGHT"
-            }
-            c.drawText(lbl, w * 0.5f, by + barH + unit * 0.024f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            c.drawRoundRect(bx, by, bx + barW * maxExposure.coerceIn(0f, 1f), by + barH, barH * 0.5f, barH * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillCol })
+            c.drawText(maxLbl, w * 0.5f, by + barH + unit * 0.024f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = fillCol; textAlign = Paint.Align.CENTER; textSize = unit * 0.019f; letterSpacing = 0.20f
             })
         }
@@ -2994,21 +3136,24 @@ class UnseenGLSurfaceView(
     private fun drawCircleActionBtn(
         c: Canvas, cx: Float, cy: Float, r: Float,
         label: String, pressed: Boolean, active: Boolean, iconType: Int,
-        activeColor: Int = Color.rgb(100, 214, 178)
+        activeColor: Int = Color.rgb(100, 214, 178),
+        badge: String = "",
+        enabled: Boolean = true
     ) {
+        val alphaScale = if (enabled) 1f else 0.36f
         val ar = Color.red(activeColor); val ag = Color.green(activeColor); val ab = Color.blue(activeColor)
         val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 cx, cy - r * 0.25f, r * 1.15f,
                 intArrayOf(
                     when {
-                        active -> Color.argb(128, (ar * 0.42f).toInt(), (ag * 0.42f).toInt(), (ab * 0.42f).toInt())
-                        pressed -> Color.argb(145, 76, 94, 106)
-                        else -> Color.argb(92, 20, 26, 32)
+                        active && enabled -> Color.argb((128 * alphaScale).toInt(), (ar * 0.42f).toInt(), (ag * 0.42f).toInt(), (ab * 0.42f).toInt())
+                        pressed && enabled -> Color.argb((145 * alphaScale).toInt(), 76, 94, 106)
+                        else -> Color.argb((92 * alphaScale).toInt(), 20, 26, 32)
                     },
                     when {
-                        active -> Color.argb(105, (ar * 0.20f).toInt(), (ag * 0.20f).toInt(), (ab * 0.20f).toInt())
-                        else -> Color.argb(72, 10, 14, 18)
+                        active && enabled -> Color.argb((105 * alphaScale).toInt(), (ar * 0.20f).toInt(), (ag * 0.20f).toInt(), (ab * 0.20f).toInt())
+                        else -> Color.argb((72 * alphaScale).toInt(), 10, 14, 18)
                     }
                 ), null, Shader.TileMode.CLAMP
             )
@@ -3016,18 +3161,18 @@ class UnseenGLSurfaceView(
         c.drawCircle(cx, cy, r, fillP)
         c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = when {
-                active -> Color.argb(230, ar, ag, ab)
-                pressed -> Color.argb(215, 210, 232, 240)
-                else -> Color.argb(105, 138, 154, 166)
+                active && enabled -> Color.argb(230, ar, ag, ab)
+                pressed && enabled -> Color.argb(215, 210, 232, 240)
+                else -> Color.argb((105 * alphaScale).toInt(), 138, 154, 166)
             }
-            style = Paint.Style.STROKE; strokeWidth = if (active || pressed) 2.6f else 1.6f
+            style = Paint.Style.STROKE; strokeWidth = if (active && enabled || pressed && enabled) 2.6f else 1.6f
         })
         c.drawCircle(cx, cy, r - 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(36, 210, 224, 234); style = Paint.Style.STROKE; strokeWidth = 1.1f
+            color = Color.argb((36 * alphaScale).toInt(), 210, 224, 234); style = Paint.Style.STROKE; strokeWidth = 1.1f
         })
 
         val iconP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (active) Color.argb(245, min(255, ar + 50), min(255, ag + 40), min(255, ab + 40)) else Color.argb(200, 212, 224, 232)
+            color = if (active && enabled) Color.argb(245, min(255, ar + 50), min(255, ag + 40), min(255, ab + 40)) else Color.argb((200 * alphaScale).toInt(), 212, 224, 232)
             style = Paint.Style.STROKE; strokeWidth = 2.8f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         when (iconType) {
@@ -3096,7 +3241,7 @@ class UnseenGLSurfaceView(
         }
 
         val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (active) Color.argb(240, min(255, ar + 50), min(255, ag + 40), min(255, ab + 40)) else Color.argb(195, 212, 224, 232)
+            color = if (active && enabled) Color.argb(240, min(255, ar + 50), min(255, ag + 40), min(255, ab + 40)) else Color.argb((195 * alphaScale).toInt(), 212, 224, 232)
             textAlign = Paint.Align.CENTER; textSize = if (iconType == -1) r * 0.62f else r * 0.25f; letterSpacing = 0.08f
         }
         if (iconType != -1) {
@@ -3106,6 +3251,25 @@ class UnseenGLSurfaceView(
         }
         val ty = if (iconType == -1) cy + txtP.textSize * 0.35f else cy + r * 0.44f
         c.drawText(label, cx, ty, txtP)
+
+        if (badge.isNotEmpty()) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((215 * alphaScale).toInt(), 220, 236, 246)
+                textAlign = Paint.Align.CENTER; typeface = stencilType; textSize = r * 0.22f
+            }
+            val bw = max(r * 0.40f, bp.measureText(badge) + r * 0.22f)
+            val bh = r * 0.32f
+            val by = cy - r
+            val br = RectF(cx - bw * 0.5f, by - bh * 0.5f, cx + bw * 0.5f, by + bh * 0.5f)
+            c.drawRoundRect(br, bh * 0.5f, bh * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((220 * alphaScale).toInt(), 10, 16, 22)
+            })
+            c.drawRoundRect(br, bh * 0.5f, bh * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (active && enabled) Color.argb(225, ar, ag, ab) else Color.argb((150 * alphaScale).toInt(), 138, 160, 174)
+                style = Paint.Style.STROKE; strokeWidth = 1.4f
+            })
+            c.drawText(badge, cx, by + bp.textSize * 0.35f, bp)
+        }
     }
 
     private fun drawMenuButtons(
@@ -3157,7 +3321,7 @@ class UnseenGLSurfaceView(
         if (KeyEvent.KEYCODE_D in keysDown || KeyEvent.KEYCODE_DPAD_RIGHT in keysDown) input.moveX += 1f
         if (KeyEvent.KEYCODE_W in keysDown || KeyEvent.KEYCODE_DPAD_UP in keysDown) input.moveY -= 1f
         if (KeyEvent.KEYCODE_S in keysDown || KeyEvent.KEYCODE_DPAD_DOWN in keysDown) { input.moveY += 1f; input.crouch = true }
-        if (KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld) input.run = true
+        if (KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R2 in keysDown || rTriggerHeld) input.run = true
         if (controlMode == ControlMode.ALIEN && (KeyEvent.KEYCODE_Q in keysDown || KeyEvent.KEYCODE_C in keysDown || KeyEvent.KEYCODE_BUTTON_L1 in keysDown || KeyEvent.KEYCODE_BUTTON_L2 in keysDown || lTriggerHeld)) input.camoHeld = true
 
         // Hardware gamepad thumbstick/hat (radial deadzone already applied in handleGenericMotion)
@@ -3180,10 +3344,10 @@ class UnseenGLSurfaceView(
         for ((pid, pt) in activeTouches) {
             if (pid == joyPointerId) continue
             if (controlMode == ControlMode.ROBOT_POSSESS) {
-                if (hypot(pt.x - linkAct1Cx, pt.y - linkAct1Cy) <= linkAct1R * 1.25f) input.run = true
+                if (hypot(pt.x - btnRtCx, pt.y - btnRtCy) <= btnRtR * 1.25f) input.run = true
             } else if (controlMode == ControlMode.ALIEN) {
-                if (hypot(pt.x - runCx, pt.y - runCy) <= runR * 1.25f) input.run = true
-                if (hypot(pt.x - camoCx, pt.y - camoCy) <= camoR * 1.15f) input.camoHeld = true
+                if (hypot(pt.x - btnRtCx, pt.y - btnRtCy) <= btnRtR * 1.25f) input.run = true
+                if (hypot(pt.x - btnLbCx, pt.y - btnLbCy) <= btnShR * 1.20f) input.camoHeld = true
             }
         }
         input.moveX = input.moveX.coerceIn(-1f, 1f)
@@ -3363,7 +3527,7 @@ class UnseenGLSurfaceView(
         saveCheckpoint(checkpointX, checkpointY)
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
-        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
+        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f; resetLinkPanState()
         pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
         glitchSpike = 0f; waveAge = 99f; possessBoltTimer = 0f; blackoutMix = 0f; motionBlurX = 0f; motionBlurY = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
@@ -3382,7 +3546,7 @@ class UnseenGLSurfaceView(
         lastSavedRoomIdx = (level.rooms.firstOrNull { checkpointX >= it.minX && checkpointX < it.maxX } ?: level.rooms.first()).number
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
-        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
+        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f; resetLinkPanState()
         pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
         glitchSpike = 0f; waveAge = 99f; possessBoltTimer = 0f; blackoutMix = 0f; motionBlurX = 0f; motionBlurY = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
@@ -3399,7 +3563,7 @@ class UnseenGLSurfaceView(
         lastSavedRoomIdx = (level.rooms.firstOrNull { checkpointX >= it.minX && checkpointX < it.maxX } ?: level.rooms.first()).number
         crouchToggled = false
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
-        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
+        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f; resetLinkPanState()
         pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
         glitchSpike = 0f; waveAge = 99f; possessBoltTimer = 0f; blackoutMix = 0f; motionBlurX = 0f; motionBlurY = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
@@ -3614,87 +3778,79 @@ class UnseenGLSurfaceView(
                     return
                 }
 
-                // --- DEVICE LINK TOUCH CONTROLS ---
+                // --- DEVICE LINK TOUCH CONTROLS (same permanent gamepad diamond + shoulders!) ---
                 if (controlMode == ControlMode.DEVICE_LINK) {
-                    val hitBack = hypot(x - linkBackCx, y - linkBackCy) <= linkBackR * 1.18f
-                    val hitAct4 = hypot(x - linkAct4Cx, y - linkAct4Cy) <= linkAct4R * 1.15f
-                    val hitAct3 = hypot(x - linkAct3Cx, y - linkAct3Cy) <= linkAct3R * 1.15f
-                    val hitAct2 = hypot(x - linkAct2Cx, y - linkAct2Cy) <= linkAct2R * 1.15f
-                    val hitAct1 = hypot(x - linkAct1Cx, y - linkAct1Cy) <= linkAct1R * 1.15f
-                    val hitRightBtn = hitBack || hitAct4 || hitAct3 || hitAct2 || hitAct1
+                    val hitA = hypot(x - btnACx, y - btnACy) <= btnFaceR * 1.15f
+                    val hitB = hypot(x - btnBCx, y - btnBCy) <= btnFaceR * 1.15f
+                    val hitX = hypot(x - btnXCx, y - btnXCy) <= btnFaceR * 1.15f
+                    val hitY = hypot(x - btnYCx, y - btnYCy) <= btnFaceR * 1.15f
+                    val hitLb = hypot(x - btnLbCx, y - btnLbCy) <= btnShR * 1.18f
+                    val hitRb = hypot(x - btnRbCx, y - btnRbCy) <= btnShR * 1.18f
+                    val hitRightBtn = hitA || hitB || hitX || hitY || hitLb || hitRb
                     val claimedJoy = !hitRightBtn && joyPointerId == -1 && hypot(x - joyBaseCx, y - joyBaseCy) <= joyOuterR * 1.48f
                     if (claimedJoy) { joyPointerId = id; updateTouchJoystick(x, y) }
-                    val t = currentLinkTarget()
                     val dummySounds = mutableListOf<SoundEvent>()
                     when {
-                        hitBack -> exitLinkMode()
-                        hitAct4 -> triggerLinkPrimaryAction(dummySounds)
-                        hitAct3 -> triggerLinkOverheat()
-                        hitAct2 -> triggerLinkTogglePower()
-                        hitAct1 && (t is LinkTarget.Robot || (t is LinkTarget.Device && t.dev.canUnlock)) -> triggerLinkLure()
+                        hitB || hitY -> exitLinkMode()
+                        hitA -> triggerLinkPrimaryAction(dummySounds)
+                        hitX -> triggerLinkLure()
+                        hitLb -> triggerLinkTogglePower()
+                        hitRb -> triggerLinkOverheat()
                         !claimedJoy && !hitRightBtn -> {
-                            // Tap directly on any reachable device, robot, or outlet on screen to snap camera to it!
-                            val scale = screenH / viewH
-                            val wx = camX + x / scale
-                            val wy = camY + y / scale
-                            val hitIdx = linkTargets.indices.minByOrNull { hypot(linkTargets[it].x - wx, linkTargets[it].y - wy) }
-                            if (hitIdx != null && hypot(linkTargets[hitIdx].x - wx, linkTargets[hitIdx].y - wy) <= 78f) {
-                                linkIdx = hitIdx
-                                glitchSpike = max(glitchSpike, 0.22f)
-                                currentLinkFocusPoint()?.let { (fx, fy) ->
-                                    possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.28f
-                                }
-                                audio.playSfx("switch_throw", 0.35f, 0f, 1.55f)
-                            }
+                            linkDragPointerId = id
+                            linkDragStartX = x
+                            linkDragStartY = y
+                            linkDragLastX = x
+                            linkDragLastY = y
+                            linkDragMoved = false
                         }
                     }
                     return
                 }
 
-                // --- ROBOT POSSESS TOUCH CONTROLS ---
+                // --- ROBOT POSSESS TOUCH CONTROLS (same permanent gamepad diamond + shoulders!) ---
                 if (controlMode == ControlMode.ROBOT_POSSESS) {
-                    val hitBack = hypot(x - linkBackCx, y - linkBackCy) <= linkBackR * 1.18f
-                    val hitZap = hypot(x - linkAct4Cx, y - linkAct4Cy) <= linkAct4R * 1.15f
-                    val hitBlow = hypot(x - linkAct2Cx, y - linkAct2Cy) <= linkAct2R * 1.15f
-                    val hitRun = hypot(x - linkAct1Cx, y - linkAct1Cy) <= linkAct1R * 1.25f
-                    val hitRightBtn = hitBack || hitZap || hitBlow || hitRun
+                    val hitA = hypot(x - btnACx, y - btnACy) <= btnFaceR * 1.15f
+                    val hitB = hypot(x - btnBCx, y - btnBCy) <= btnFaceR * 1.15f
+                    val hitX = hypot(x - btnXCx, y - btnXCy) <= btnFaceR * 1.15f
+                    val hitY = hypot(x - btnYCx, y - btnYCy) <= btnFaceR * 1.15f
+                    val hitLb = hypot(x - btnLbCx, y - btnLbCy) <= btnShR * 1.18f
+                    val hitRb = hypot(x - btnRbCx, y - btnRbCy) <= btnShR * 1.18f
+                    val hitRt = hypot(x - btnRtCx, y - btnRtCy) <= btnRtR * 1.25f
+                    val hitRightBtn = hitA || hitB || hitX || hitY || hitLb || hitRb || hitRt
                     val claimedJoy = !hitRightBtn && joyPointerId == -1 && hypot(x - joyBaseCx, y - joyBaseCy) <= joyOuterR * 1.48f
                     if (claimedJoy) { joyPointerId = id; updateTouchJoystick(x, y) }
-                    if (hitBack) ejectFromRobot(destroyed = false)
-                    if (hitZap) input.interactPressed = true
-                    if (hitBlow) {
-                        possessedRobot?.let { vr ->
-                            if (!vr.overheating && !vr.isDead) {
-                                vr.overheating = true; vr.overheatTimer = 0f
-                                audio.playSfx("overheat_warn", 0.92f)
-                                showToast("SELF-DESTRUCT ARMED!")
-                            }
-                        }
+                    when {
+                        hitB || hitY -> ejectFromRobot(destroyed = false)
+                        hitA -> input.interactPressed = true
+                        hitX -> triggerPossessedRobotLure()
+                        hitLb -> powerDownPossessedRobot()
+                        hitRb -> armPossessedRobotSelfDestruct()
                     }
                     return
                 }
 
                 if (controlMode == ControlMode.OUTLET_WARP) return
 
-                // --- NORMAL ALIEN TOUCH CONTROLS ---
-                val hitJump = hypot(x - jumpCx, y - jumpCy) <= jumpR * 1.15f
-                val hitDuck = hypot(x - duckCx, y - duckCy) <= duckR * 1.15f
-                val hitRun = hypot(x - runCx, y - runCy) <= runR * 1.25f
-                val hitUse = hypot(x - useCx, y - useCy) <= useR * 1.15f
-                val hitCamo = hypot(x - camoCx, y - camoCy) <= camoR * 1.15f
-                val hitLink = hypot(x - linkBtnCx, y - linkBtnCy) <= linkBtnR * 1.18f
-                val hitRightBtn = hitJump || hitDuck || hitRun || hitUse || hitCamo || hitLink
+                // --- NORMAL ALIEN TOUCH CONTROLS (same permanent gamepad diamond + shoulders!) ---
+                val hitA = hypot(x - btnACx, y - btnACy) <= btnFaceR * 1.15f
+                val hitB = hypot(x - btnBCx, y - btnBCy) <= btnFaceR * 1.15f
+                val hitX = hypot(x - btnXCx, y - btnXCy) <= btnFaceR * 1.15f
+                val hitY = hypot(x - btnYCx, y - btnYCy) <= btnFaceR * 1.15f
+                val hitLb = hypot(x - btnLbCx, y - btnLbCy) <= btnShR * 1.20f
+                val hitRt = hypot(x - btnRtCx, y - btnRtCy) <= btnRtR * 1.25f
+                val hitRightBtn = hitA || hitB || hitX || hitY || hitLb || hitRt
                 val claimedJoy = !hitRightBtn && joyPointerId == -1 && hypot(x - joyBaseCx, y - joyBaseCy) <= joyOuterR * 1.48f
                 if (claimedJoy) {
                     joyPointerId = id
                     updateTouchJoystick(x, y)
                 }
                 val onHud = claimedJoy || hitRightBtn
-                if (hitJump) input.jumpPressed = true
-                if (hitDuck) crouchToggled = !crouchToggled
-                if (hitRun) crouchToggled = false // hold RUN stands up cleanly (ceiling still blocks inside vents!)
-                if (hitUse) input.interactPressed = true
-                if (hitLink) enterLinkMode()
+                if (hitA) input.jumpPressed = true
+                if (hitB) crouchToggled = !crouchToggled
+                if (hitRt) crouchToggled = false // hold RUN stands up cleanly (ceiling still blocks inside vents!)
+                if (hitX) input.interactPressed = true
+                if (hitY) enterLinkMode()
 
                 if (!onHud) {
                     val nowMs = System.currentTimeMillis()
@@ -3714,6 +3870,25 @@ class UnseenGLSurfaceView(
                 for ((pid, pt) in movedPointers) {
                     activeTouches[pid] = pt
                     if (pid == joyPointerId) updateTouchJoystick(pt.x, pt.y)
+                    if (controlMode == ControlMode.DEVICE_LINK && pid == linkDragPointerId) {
+                        val dx = pt.x - linkDragLastX
+                        val dy = pt.y - linkDragLastY
+                        linkDragLastX = pt.x
+                        linkDragLastY = pt.y
+                        if (!linkDragMoved && hypot(pt.x - linkDragStartX, pt.y - linkDragStartY) > 10f) {
+                            linkDragMoved = true
+                            if (!linkPanActive) {
+                                linkPanActive = true
+                                linkPanCamX = camX
+                                linkPanCamY = camY
+                            }
+                        }
+                        if (linkDragMoved) {
+                            val scale = screenH / viewH
+                            linkPanCamX = (linkPanCamX - dx / scale).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                            linkPanCamY = (linkPanCamY - dy / scale).coerceIn(55f, 195f)
+                        }
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
@@ -3721,10 +3896,40 @@ class UnseenGLSurfaceView(
                 if (id == joyPointerId) {
                     joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f
                 }
+                if (id == linkDragPointerId) {
+                    if (controlMode == ControlMode.DEVICE_LINK && !linkDragMoved) {
+                        val scale = screenH / viewH
+                        val wx = camX + x / scale
+                        val wy = camY + y / scale
+                        val hitIdx = linkTargets.indices.minByOrNull { hypot(linkTargets[it].x - wx, linkTargets[it].y - wy) }
+                        if (hitIdx != null && hypot(linkTargets[hitIdx].x - wx, linkTargets[hitIdx].y - wy) <= 78f) {
+                            linkIdx = hitIdx
+                            linkPanActive = false
+                            glitchSpike = max(glitchSpike, 0.22f)
+                            currentLinkFocusPoint()?.let { (fx, fy) ->
+                                possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.28f
+                            }
+                            audio.playSfx("switch_throw", 0.35f, 0f, 1.55f)
+                        } else {
+                            val oor = outOfRangeTargets()
+                            val oorHit = oor.minByOrNull { hypot(it.x - wx, it.y - wy) }
+                            if (oorHit != null && hypot(oorHit.x - wx, oorHit.y - wy) <= 86f) {
+                                outOfRangeFocusX = oorHit.x
+                                outOfRangeFocusY = oorHit.y
+                                outOfRangeTimer = 1.8f
+                                audio.playSfx("switch_throw", 0.28f, 0f, 0.62f)
+                                showToast("OUT OF RANGE")
+                            }
+                        }
+                    }
+                    linkDragPointerId = -1
+                    linkDragMoved = false
+                }
             }
             MotionEvent.ACTION_CANCEL -> {
                 activeTouches.clear()
                 joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f
+                linkDragPointerId = -1; linkDragMoved = false
             }
         }
     }
@@ -3852,13 +4057,6 @@ class UnseenGLSurfaceView(
     private fun triggerLeftTriggerAction() {
         if (screenMode == ScreenMode.REGISTRY) {
             if (regPage > 0) { regPage -= 1; regSelectedIdx = 0 }
-            return
-        }
-        if (screenMode != ScreenMode.PLAYING) return
-        when (controlMode) {
-            ControlMode.DEVICE_LINK -> triggerLinkLure()
-            ControlMode.ROBOT_POSSESS -> armPossessedRobotSelfDestruct()
-            else -> {}
         }
     }
 
@@ -3867,12 +4065,26 @@ class UnseenGLSurfaceView(
             if (regPage < 4) { regPage += 1; regSelectedIdx = 0 }
             return
         }
-        if (screenMode != ScreenMode.PLAYING) return
-        when (controlMode) {
-            ControlMode.ALIEN -> crouchToggled = false
-            ControlMode.DEVICE_LINK -> triggerLinkOverheat()
-            else -> {}
+        if (screenMode == ScreenMode.PLAYING && (controlMode == ControlMode.ALIEN || controlMode == ControlMode.ROBOT_POSSESS)) {
+            crouchToggled = false
         }
+    }
+
+    private fun triggerPossessedRobotLure() {
+        possessedRobot?.let { vr ->
+            emitLureFrom(vr.x, vr.centerY(), null)
+        }
+    }
+
+    private fun powerDownPossessedRobot() {
+        val vr = possessedRobot ?: return
+        vr.startReboot()
+        vr.rebootTimer = 5.5f
+        progression.recordNeutralization("volt_off_${vr.id}", NeutralizationKind.DISABLED)
+        possessedRobot = null
+        controlMode = ControlMode.ALIEN
+        audio.playSfx("switch_throw", 0.78f)
+        showToast("ROBOT POWERED DOWN")
     }
 
     private fun armPossessedRobotSelfDestruct() {
@@ -4088,20 +4300,27 @@ class UnseenGLSurfaceView(
                         if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) exitLinkMode()
                         else crouchToggled = !crouchToggled
                     }
-                    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2 -> {
-                        if (controlMode == ControlMode.DEVICE_LINK) triggerLinkLure()
-                        else if (controlMode == ControlMode.ROBOT_POSSESS && code == KeyEvent.KEYCODE_BUTTON_L2) armPossessedRobotSelfDestruct()
+                    KeyEvent.KEYCODE_BUTTON_L1 -> {
+                        when (controlMode) {
+                            ControlMode.DEVICE_LINK -> triggerLinkTogglePower()
+                            ControlMode.ROBOT_POSSESS -> powerDownPossessedRobot()
+                            else -> {} // ALIEN holds LB for BLEND in updateInput()
+                        }
                     }
-                    KeyEvent.KEYCODE_SHIFT_LEFT -> crouchToggled = false
-                    KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2 -> {
-                        if (controlMode == ControlMode.DEVICE_LINK) triggerLinkOverheat()
-                        else crouchToggled = false
+                    KeyEvent.KEYCODE_BUTTON_L2 -> {} // ALIEN holds LT for BLEND in updateInput()
+                    KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_BUTTON_R2 -> crouchToggled = false
+                    KeyEvent.KEYCODE_BUTTON_R1 -> {
+                        when (controlMode) {
+                            ControlMode.DEVICE_LINK -> triggerLinkOverheat()
+                            ControlMode.ROBOT_POSSESS -> armPossessedRobotSelfDestruct()
+                            else -> {}
+                        }
                     }
                     KeyEvent.KEYCODE_E -> input.interactPressed = true
                     KeyEvent.KEYCODE_BUTTON_X -> {
                         when (controlMode) {
-                            ControlMode.DEVICE_LINK -> triggerLinkTogglePower()
-                            ControlMode.ROBOT_POSSESS -> input.interactPressed = true
+                            ControlMode.DEVICE_LINK -> triggerLinkLure()
+                            ControlMode.ROBOT_POSSESS -> triggerPossessedRobotLure()
                             else -> input.interactPressed = true
                         }
                     }

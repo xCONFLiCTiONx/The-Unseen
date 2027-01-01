@@ -49,39 +49,24 @@ Wake inside shattered glass. Blend into shadows. Hijack the machines watching yo
 
 ## Controls
 
-### Normal Mode (`ALIEN`)
-| Action | Touch HUD | Xbox / Gamepad | Keyboard |
+Every gameplay mode shares the exact same **gamepad diamond + shoulder layout** on both controllers and the touch HUD:
+
+| Position / Button | Normal (`ALIEN`) | Neural Link (`DEVICE_LINK` — all devices, cameras, drones, robots) | Robot Possess (`ROBOT_POSSESS`) |
 | :--- | :--- | :--- | :--- |
-| Move / Climb | Left 360° Thumbpad | Left Stick / D-Pad | `WASD` / Arrow Keys |
-| Peek Camera | — | Right Stick | — |
-| Jump | `JUMP` | `A` | `Space` |
-| Duck Toggle | `DUCK` | `B` / `L3` | `S` / `Down` |
-| Run (Hold) | `RUN` | `RB` / `RT` | `Left Shift` |
-| Adaptive Camouflage (Hold) | `BLEND` | `LB` / `LT` | `Q` / `C` |
-| Interact / Release / Warp | `USE` | `X` / `R3` | `E` |
-| Neural Link | `LINK` | `Y` | `F` / `Tab` |
-| Specimen Registry | Main Menu / Pause | `View (Select)` | — |
-| Pause | Pause icon (top-right) | `Menu (Start)` / `Xbox` | `Esc` |
+| Left Stick / D-Pad / `WASD` | Move & Climb | Cycle Target (`L/R`) | Walk |
+| Right Stick | Camera Peek | Camera Peek | Camera Peek |
+| Bottom — `A` / `✕` / `Space` | Jump | Primary (`UNLOCK` / `BECOME` / `WARP`) | `ZAP` |
+| Right — `B` / `○` / `L3` | Duck Toggle | Back / Disconnect | Back / Release Robot |
+| Left — `X` / `□` / `E` | Use / Release / Warp | `LURE` (always here) | `LURE` (always here) |
+| Top — `Y` / `△` / `F` / `Tab` | Neural Link | Unlink / Disconnect | Unlink / Release Robot |
+| Top-Left — `LB` / `L1` | Blend (Hold) | `SHUT OFF` / `BLACKOUT` / `RESTORE` | `PWR OFF` (shuts down & exits) |
+| Left Trigger — `LT` / `L2` | Blend (Hold) | — | — |
+| Top-Right — `RB` / `R1` / `R3` | — (`R3`: Use) | **`EXPLODE` / `OVERLOAD`** (always here) | **`BLOW UP`** (always here) |
+| Right Trigger — `RT` / `R2` / `Shift` | **Run (Hold)** | — | **Run (Hold)** |
+| `View (Select)` | Specimen Registry | Specimen Registry | Specimen Registry |
+| `Menu (Start)` / `Xbox` / `Esc` | Pause | Back (`Start`) / Pause (`Xbox`) | Back (`Start`) / Pause (`Xbox`) |
 
-### Neural Link (`DEVICE_LINK`) & Robot Possess (`ROBOT_POSSESS`)
-| Action | Neural Link | Robot Possess |
-| :--- | :--- | :--- |
-| Cycle Target / Move | Left Stick / D-Pad `L/R` | Left Stick / D-Pad |
-| Peek Camera | Right Stick | Right Stick |
-| Primary (`UNLOCK` / `BECOME` / `WARP` / `ZAP`) | `A` / `4` | `A` / `X` / `E` |
-| Shut Off / Blackout / Restore | `X` / `1` | — |
-| Lure | `LB` / `LT` / `2` | — |
-| Run (Hold) | — | `RB` / `RT` / `Shift` |
-| Explode / Overload / Self-Destruct | `RB` / `RT` / `R3` / `3` | `LT` / `R3` / `3` |
-| Disconnect / Release Robot | `B` / `Y` / `L3` / `Start` / `F` / `Esc` | `B` / `Y` / `L3` / `Start` / `F` / `Esc` |
-| Registry / Pause | `View` (Registry) · `Xbox` (Pause) | `View` (Registry) · `Xbox` (Pause) |
-
-### Menus & Overlays
-- **Navigate:** Left Stick / Right Stick / D-Pad (`Main Menu` includes the `REGISTRY`, `STATS & TROPHIES`, and `GAME JOLT` pills).
-- **Confirm / Back:** `A` confirms · `B` / `L3` / `Start` / `Xbox` goes back or resumes.
-- **Quick Shortcuts:** `X` opens Registry (`Main Menu` / `Chapter Complete`), Game Jolt (`Stats`), or Sign In (`Game Jolt`); `Y` opens Stats (`Main Menu`) or Syncs (`Game Jolt`); `R3` opens Game Jolt (`Main Menu` / `Stats`) or Signs Out (`Game Jolt`); `LB`/`RB`/`LT`/`RT` switch Registry pages.
-
-> Tip: Double-tap the floor on touchscreens to auto-walk to a spot or nearby switch. See **[GUIDE.md](GUIDE.md)** for gameplay tips and stealth mechanics.
+> Keyboard quick keys inside `DEVICE_LINK`: `1` Power · `2` Lure · `3` Explode · `4` Unlock/Become/Warp (and `3` arms Self-Destruct while piloting a robot). Double-tap the floor on touchscreens to auto-walk to a spot or switch.
 
 ---
 

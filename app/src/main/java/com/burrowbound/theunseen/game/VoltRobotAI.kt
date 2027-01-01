@@ -46,15 +46,31 @@ class VoltRobotAI(
     var pendingLandDust: Boolean = false
     val voicePitchOffset: Float = 0.88f + ((id.hashCode() and 0xFF) / 255f) * 0.24f
 
-    private var aimTimer: Float = 0.14f
+    private var aimTimer: Float = RED_PRE_SHOT_DELAY
     private var confirmTimer: Float = 0f
     private var confirmActive: Boolean = false
-    private var confirmMaxDuration: Float = 0.8f
+    private var confirmMaxDuration: Float = YELLOW_CONFIRM_MIN
     private var confirmedMemoryTimer: Float = 0f
     private var lastSeenX: Float = x
     private var lastSeenY: Float = y - 37f
     private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
     val animator = SpriteAnimator(sheetMeta)
+
+    val isVisualConfirming: Boolean get() = !isDead && !isPossessed && confirmActive
+    val isRedAlert: Boolean get() = !isDead && !isPossessed && state == SoldierState.ALERT && confirmedMemoryTimer > 0f
+    val confirmProgress: Float
+        get() = when {
+            isDead || isPossessed -> 0f
+            isRedAlert -> 1f
+            confirmActive -> (1f - confirmTimer / max(YELLOW_CONFIRM_MIN, confirmMaxDuration)).coerceIn(0.05f, 1f)
+            else -> 0f
+        }
+
+    companion object {
+        const val YELLOW_CONFIRM_MIN = 1.65f
+        const val YELLOW_CONFIRM_MAX = 2.40f
+        const val RED_PRE_SHOT_DELAY = 0.55f
+    }
 
     val headlamp = LightSource(
         id = "volt_lamp_$id",
@@ -66,7 +82,8 @@ class VoltRobotAI(
         intensity = 1.15f,
         type = LightType.CONE_FLASHLIGHT,
         r = 0.56f, g = 0.88f, b = 1.0f,
-        zHeight = 96f
+        zHeight = 96f,
+        canDetectPlayer = false
     )
 
     fun muzzleX(): Float = x + facing * 48f
@@ -242,7 +259,7 @@ class VoltRobotAI(
         }
 
         headlamp.enabled = true
-        headlamp.canDetectPlayer = true
+        headlamp.canDetectPlayer = false
         val dx = player.centerX() - headlamp.x
         val dy = player.centerY() - headlamp.y
         val dist = hypot(dx, dy)
@@ -306,12 +323,11 @@ class VoltRobotAI(
                 confirmActive = false
                 confirmTimer = 0f
             } else {
-                // Short distance-scaled confirmation timer: closer = near instant, far = brief pause while advancing
+                // Guaranteed >= 1.65s YELLOW warning before snapping RED and firing!
                 val distNorm = (dist / 520f).coerceIn(0f, 1f)
-                var baseConfirm = 0.14f + distNorm * distNorm * 1.15f
-                if (seenInHeadlamp) baseConfirm *= 0.78f
-                if (player.isCrouching) baseConfirm *= 1.25f
-                baseConfirm = baseConfirm.coerceIn(0.12f, 1.40f)
+                var baseConfirm = YELLOW_CONFIRM_MIN + distNorm * distNorm * (YELLOW_CONFIRM_MAX - YELLOW_CONFIRM_MIN)
+                if (player.isCrouching) baseConfirm += 0.25f
+                baseConfirm = baseConfirm.coerceIn(YELLOW_CONFIRM_MIN, 2.65f)
 
                 if (!confirmActive) {
                     confirmActive = true
@@ -323,18 +339,16 @@ class VoltRobotAI(
                         stateTimer = 4.8f
                     }
                 } else {
-                    // Getting closer speeds up remaining confirmation proportionally
-                    confirmMaxDuration = min(confirmMaxDuration, max(0.12f, baseConfirm))
-                    confirmTimer -= dt * (if (seenInHeadlamp) 1.25f else 1.0f)
+                    confirmTimer -= dt
                 }
-                suspicion = (1f - confirmTimer / max(0.12f, confirmMaxDuration)).coerceIn(0.15f, 1f)
+                suspicion = (1f - confirmTimer / max(YELLOW_CONFIRM_MIN, confirmMaxDuration)).coerceIn(0.15f, 1f)
                 if (confirmTimer <= 0f) {
                     confirmActive = false
                     confirmedMemoryTimer = 1.85f
                     audio.playSfx("alert_sting", 0.85f)
                     audio.playSfx("electric_arc", 0.42f, ((x - player.x) / 420f).coerceIn(-1f, 1f), 1.35f)
                     onRadioBackup(player.x)
-                    aimTimer = 0.14f
+                    aimTimer = RED_PRE_SHOT_DELAY
                     state = SoldierState.ALERT
                     stateTimer = 5.5f
                 }
@@ -344,7 +358,7 @@ class VoltRobotAI(
                 confirmedMemoryTimer = max(0f, confirmedMemoryTimer - dt)
             }
             if (confirmActive) {
-                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.45f)
+                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.60f)
                 if (confirmTimer >= confirmMaxDuration) confirmActive = false
             }
             suspicion = max(0f, suspicion - dt * 0.25f)
@@ -441,7 +455,7 @@ class VoltRobotAI(
                     }
                     stateTimer = 4.2f
                 } else {
-                    aimTimer = 0.14f
+                    aimTimer = RED_PRE_SHOT_DELAY
                     stateTimer -= dt
                     if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.2f }
                 }
@@ -468,11 +482,19 @@ class VoltRobotAI(
             }
         }
 
-        // Headlamp shifts electric-cyan -> amber -> intense arc-white-red on alert!
-        when (state) {
-            SoldierState.ALERT -> { headlamp.r = 1.0f; headlamp.g = 0.38f; headlamp.b = 0.24f; headlamp.intensity = 1.4f }
-            SoldierState.SUSPICIOUS, SoldierState.INVESTIGATE, SoldierState.SEARCH -> {
-                headlamp.r = 1.0f; headlamp.g = 0.78f; headlamp.b = 0.32f; headlamp.intensity = 1.25f
+        // Headlamp shifts electric-cyan -> vivid YELLOW (1.65s+ warning) -> pulsing RED (0.55s lock) -> zap!
+        when {
+            state == SoldierState.ALERT -> {
+                headlamp.r = 1.0f; headlamp.g = 0.14f; headlamp.b = 0.10f
+                headlamp.intensity = 1.48f + 0.24f * sin(animTime * 28f)
+            }
+            confirmActive -> {
+                headlamp.r = 1.0f; headlamp.g = 0.86f; headlamp.b = 0.12f
+                headlamp.intensity = 1.38f
+            }
+            state == SoldierState.SUSPICIOUS || state == SoldierState.INVESTIGATE || state == SoldierState.SEARCH -> {
+                headlamp.r = 1.0f; headlamp.g = 0.78f; headlamp.b = 0.24f
+                headlamp.intensity = 1.25f
             }
             else -> { headlamp.r = 0.56f; headlamp.g = 0.88f; headlamp.b = 1.0f; headlamp.intensity = 1.15f }
         }
@@ -555,7 +577,8 @@ class VoltRobotAI(
             isDead -> arrayOf(0.20f, 0.22f, 0.24f, 0.12f)
             isPossessed -> arrayOf(0.18f, 0.96f, 0.86f, 0.68f)
             overheating -> arrayOf(1.0f, 0.36f, 0.16f, 0.72f)
-            state == SoldierState.ALERT -> arrayOf(1.0f, 0.32f, 0.22f, 0.58f)
+            state == SoldierState.ALERT -> arrayOf(1.0f, 0.18f, 0.14f, 0.58f)
+            confirmActive -> arrayOf(1.0f, 0.86f, 0.14f, 0.52f)
             else -> arrayOf(0.32f, 0.84f, 1.0f, 0.36f)
         }
         val emScale = when {
@@ -563,7 +586,8 @@ class VoltRobotAI(
             isPossessed -> 1.95f + 0.35f * sin(timeSec * 6f)
             overheating -> 2.1f
             rebootTimer > 0f -> 0.32f + 0.25f * sin(timeSec * 14f)
-            state == SoldierState.ALERT -> 1.85f
+            state == SoldierState.ALERT -> 1.90f
+            confirmActive -> 1.55f
             else -> 1.30f
         }
 

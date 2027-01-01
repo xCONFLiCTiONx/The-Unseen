@@ -36,15 +36,31 @@ class SoldierAI(
     var investigateX: Float = x
     var animTime: Float = 0f
     private var flashSweepAngle: Float = if (initialFacing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
-    private var aimTimer: Float = 0.14f
+    private var aimTimer: Float = RED_PRE_SHOT_DELAY
     private var confirmTimer: Float = 0f
     private var confirmActive: Boolean = false
-    private var confirmMaxDuration: Float = 0.8f
+    private var confirmMaxDuration: Float = YELLOW_CONFIRM_MIN
     private var confirmedMemoryTimer: Float = 0f
     private var lastSeenX: Float = x
     private var lastSeenY: Float = y - 37f
     private var returningToPost: Boolean = false
     val animator = SpriteAnimator(sheetMeta)
+
+    val isVisualConfirming: Boolean get() = !isDead && confirmActive
+    val isRedAlert: Boolean get() = !isDead && state == SoldierState.ALERT && confirmedMemoryTimer > 0f
+    val confirmProgress: Float
+        get() = when {
+            isDead -> 0f
+            isRedAlert -> 1f
+            confirmActive -> (1f - confirmTimer / max(YELLOW_CONFIRM_MIN, confirmMaxDuration)).coerceIn(0.05f, 1f)
+            else -> 0f
+        }
+
+    companion object {
+        const val YELLOW_CONFIRM_MIN = 1.65f
+        const val YELLOW_CONFIRM_MAX = 2.40f
+        const val RED_PRE_SHOT_DELAY = 0.55f
+    }
 
     val flashlight = LightSource(
         id = "flash_$id",
@@ -56,7 +72,8 @@ class SoldierAI(
         intensity = 1.15f,
         type = LightType.CONE_FLASHLIGHT,
         r = 0.90f, g = 0.93f, b = 0.96f,
-        zHeight = 95f
+        zHeight = 95f,
+        canDetectPlayer = false
     )
 
     fun kill() {
@@ -98,12 +115,13 @@ class SoldierAI(
         facing = startFacing
         isDead = false
         flashlight.enabled = true
+        flashlight.r = 0.90f; flashlight.g = 0.93f; flashlight.b = 0.96f
         sightPenaltyFactor = 1.0f
         returningToPost = false
         state = if (isStationary) SoldierState.IDLE else SoldierState.PATROL
         suspicion = 0f
         stateTimer = 0f
-        aimTimer = 0.14f
+        aimTimer = RED_PRE_SHOT_DELAY
         confirmTimer = 0f
         confirmActive = false
         confirmedMemoryTimer = 0f
@@ -225,10 +243,10 @@ class SoldierAI(
                 confirmTimer = 0f
             } else {
                 val distNorm = (dist / 540f).coerceIn(0f, 1f)
-                var baseConfirm = (0.14f + distNorm * distNorm * 1.15f) / sightPenaltyFactor.coerceIn(0.40f, 1.0f)
-                if (seenInFlashlight) baseConfirm *= 0.78f
-                if (player.isCrouching) baseConfirm *= 1.25f
-                baseConfirm = baseConfirm.coerceIn(0.12f, 1.45f)
+                var baseConfirm = (YELLOW_CONFIRM_MIN + distNorm * distNorm * (YELLOW_CONFIRM_MAX - YELLOW_CONFIRM_MIN)) /
+                    sightPenaltyFactor.coerceIn(0.45f, 1.0f)
+                if (player.isCrouching) baseConfirm += 0.25f
+                baseConfirm = baseConfirm.coerceIn(YELLOW_CONFIRM_MIN, 3.20f)
 
                 if (!confirmActive) {
                     confirmActive = true
@@ -239,17 +257,16 @@ class SoldierAI(
                         stateTimer = 4.5f
                     }
                 } else {
-                    confirmMaxDuration = min(confirmMaxDuration, max(0.12f, baseConfirm))
-                    confirmTimer -= dt * (if (seenInFlashlight) 1.25f else 1.0f)
+                    confirmTimer -= dt
                 }
-                suspicion = (1f - confirmTimer / max(0.12f, confirmMaxDuration)).coerceIn(0.15f, 1f)
+                suspicion = (1f - confirmTimer / max(YELLOW_CONFIRM_MIN, confirmMaxDuration)).coerceIn(0.15f, 1f)
                 if (confirmTimer <= 0f) {
                     confirmActive = false
                     confirmedMemoryTimer = 1.85f
                     audio.playSfx("alert_sting", 0.95f)
                     audio.playSfx("soldier_radio", 0.7f, ((x - player.x) / 400f).coerceIn(-1f, 1f))
                     onRadioBackup(player.x)
-                    aimTimer = 0.14f
+                    aimTimer = RED_PRE_SHOT_DELAY
                     state = SoldierState.ALERT
                     stateTimer = 5.5f
                 }
@@ -259,7 +276,7 @@ class SoldierAI(
                 confirmedMemoryTimer = max(0f, confirmedMemoryTimer - dt)
             }
             if (confirmActive) {
-                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.45f)
+                confirmTimer = min(confirmMaxDuration, confirmTimer + dt * 0.60f)
                 if (confirmTimer >= confirmMaxDuration) confirmActive = false
             }
             suspicion = max(0f, suspicion - dt * 0.25f)
@@ -284,7 +301,7 @@ class SoldierAI(
                         }
                         stateTimer = 4.0f
                     } else {
-                        aimTimer = 0.14f
+                        aimTimer = RED_PRE_SHOT_DELAY
                         stateTimer -= dt
                         if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.5f }
                     }
@@ -443,7 +460,7 @@ class SoldierAI(
                         }
                         stateTimer = 4.0f
                     } else {
-                        aimTimer = 0.14f
+                        aimTimer = RED_PRE_SHOT_DELAY
                         stateTimer -= dt
                         if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.5f }
                     }
@@ -512,8 +529,27 @@ class SoldierAI(
         flashlight.x = x + facing * 34f
         flashlight.y = y - 102f
         flashlight.angleRad = flashSweepAngle
-        flashlight.range = 390f * sightPenaltyFactor.coerceIn(0.45f, 1.0f)
-        flashlight.intensity = 1.15f * sightPenaltyFactor.coerceIn(0.55f, 1.0f)
+        val pen = sightPenaltyFactor.coerceIn(0.45f, 1.0f)
+        val intPen = sightPenaltyFactor.coerceIn(0.55f, 1.0f)
+        flashlight.range = 390f * pen
+        when {
+            state == SoldierState.ALERT -> {
+                flashlight.r = 1.0f; flashlight.g = 0.14f; flashlight.b = 0.10f
+                flashlight.intensity = (1.48f + 0.24f * sin(animTime * 28f)) * intPen
+            }
+            confirmActive -> {
+                flashlight.r = 1.0f; flashlight.g = 0.86f; flashlight.b = 0.12f
+                flashlight.intensity = 1.38f * intPen
+            }
+            state == SoldierState.SUSPICIOUS || state == SoldierState.INVESTIGATE || state == SoldierState.SEARCH -> {
+                flashlight.r = 1.0f; flashlight.g = 0.78f; flashlight.b = 0.24f
+                flashlight.intensity = 1.26f * intPen
+            }
+            else -> {
+                flashlight.r = 0.90f; flashlight.g = 0.93f; flashlight.b = 0.96f
+                flashlight.intensity = 1.15f * intPen
+            }
+        }
     }
 
     fun render(renderer: Renderer2D, tex: TexturePair) {
@@ -540,6 +576,7 @@ class SoldierAI(
             renderer.drawContactShadow(x, y + 2f, 68f, 15f, alpha = 0.52f)
         }
         val isAlert = state == SoldierState.ALERT
+        val isYellow = !isAlert && confirmActive
         renderer.drawSprite(
             tex = tex,
             x = x - drawW * 0.5f,
@@ -548,11 +585,11 @@ class SoldierAI(
             h = drawH,
             u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
             flipX = facing < 0f,
-            outlineR = if (isAlert) 0.98f else 0.85f,
-            outlineG = if (isAlert) 0.28f else 0.62f,
-            outlineB = if (isAlert) 0.24f else 0.45f,
-            outlineA = if (isAlert) 0.52f else 0.28f,
-            emissiveScale = if (isAlert) 1.85f else 1.25f
+            outlineR = if (isAlert) 0.98f else if (isYellow) 1.0f else 0.85f,
+            outlineG = if (isAlert) 0.22f else if (isYellow) 0.86f else 0.62f,
+            outlineB = if (isAlert) 0.18f else if (isYellow) 0.14f else 0.45f,
+            outlineA = if (isAlert) 0.58f else if (isYellow) 0.48f else 0.28f,
+            emissiveScale = if (isAlert) 1.85f else if (isYellow) 1.55f else 1.25f
         )
     }
 }
@@ -570,8 +607,13 @@ class SecurityCameraAI(
     val isBackupUnit: Boolean = false
 ) {
     private var phase = phaseOffset
+    private var animTime = 0f
     var detectProgress = 0f
     var isTracking = false
+    var redLockActive = false
+    private var redLockTimer = 0f
+    private val yellowDurationSec = 1.70f
+    private val redTelegraphSec = 0.45f
     var destroyed = false
     val light = LightSource(
         id = "cam_$id",
@@ -584,7 +626,7 @@ class SecurityCameraAI(
         type = LightType.CAMERA_SCAN,
         r = 0.92f, g = 0.88f, b = 0.84f,
         zHeight = 80f,
-        canDetectPlayer = true
+        canDetectPlayer = false
     )
 
     fun checkWitnessRogueRobot(
@@ -617,8 +659,11 @@ class SecurityCameraAI(
         if (!enabled || destroyed) {
             detectProgress = 0f
             isTracking = false
+            redLockActive = false
+            redLockTimer = 0f
             return
         }
+        animTime += dt
 
         // Check if player is inside camera cone & visible
         val dx = player.centerX() - light.x
@@ -635,31 +680,50 @@ class SecurityCameraAI(
             // Camera slows sweep and locks toward player while detecting!
             val targetAng = ang.coerceIn(minAngle, maxAngle)
             light.angleRad += (targetAng - light.angleRad) * min(1f, dt * 3.5f)
-            detectProgress = min(1f, detectProgress + dt * 0.72f)
-            if (detectProgress >= 1f) {
-                detectProgress = 0f
-                audio.playSfx("alarm_distant", 0.85f)
-                audio.playSfx("alert_sting", 0.85f)
-                onTriggerAlarm(player.x)
+            if (redLockActive) {
+                redLockTimer -= dt
+                if (redLockTimer <= 0f) {
+                    redLockActive = false
+                    detectProgress = 0f
+                    audio.playSfx("alarm_distant", 0.85f)
+                    onTriggerAlarm(player.x)
+                }
+            } else {
+                detectProgress = min(1f, detectProgress + dt / yellowDurationSec)
+                if (detectProgress >= 1f) {
+                    redLockActive = true
+                    redLockTimer = redTelegraphSec
+                    audio.playSfx("alert_sting", 0.85f)
+                }
             }
         } else {
+            redLockActive = false
+            redLockTimer = 0f
             phase += dt * sweepSpeed
             val t = 0.5f + 0.5f * sin(phase)
             val sweepAng = minAngle + (maxAngle - minAngle) * t
             light.angleRad += (sweepAng - light.angleRad) * min(1f, dt * 5.0f)
-            detectProgress = max(0f, detectProgress - dt * 0.45f)
+            detectProgress = max(0f, detectProgress - dt * 0.55f)
         }
 
-        // Shift camera light cone smoothly from surveillance white (or backup amber-red!) to warning crimson!
-        val warn = detectProgress.coerceIn(0f, 1f)
-        if (isBackupUnit) {
-            light.r = 1.0f
-            light.g = (0.48f * (1f - warn * 0.70f)).coerceAtLeast(0.14f)
-            light.b = (0.24f * (1f - warn * 0.72f)).coerceAtLeast(0.08f)
-        } else {
-            light.r = 0.92f + 0.08f * warn
-            light.g = 0.88f * (1f - warn * 0.80f)
-            light.b = 0.84f * (1f - warn * 0.82f)
+        // Clear 3-stage camera beam: normal -> YELLOW (1.70s min) -> pulsing RED (0.45s telegraph) -> alarm!
+        when {
+            redLockActive -> {
+                light.r = 1.0f; light.g = 0.14f; light.b = 0.10f
+                light.intensity = 1.38f + 0.28f * sin(animTime * 28f)
+            }
+            spotted || detectProgress > 0.02f -> {
+                light.r = 1.0f; light.g = 0.86f; light.b = 0.12f
+                light.intensity = 1.25f
+            }
+            isBackupUnit -> {
+                light.r = 1.0f; light.g = 0.48f; light.b = 0.24f
+                light.intensity = 1.0f
+            }
+            else -> {
+                light.r = 0.92f; light.g = 0.88f; light.b = 0.84f
+                light.intensity = 1.0f
+            }
         }
     }
 
@@ -677,19 +741,26 @@ class SecurityCameraAI(
             tintB = if (destroyed) 0.30f else if (!enabled) 0.70f else 1.0f
         )
         if (!enabled || destroyed) return
-        // Glowing emissive camera status LED (amber-green when sweeping, bright pulsing red when tracking)
-        val pulse = if (isTracking || detectProgress > 0.1f) {
-            0.55f + 0.45f * sin(timeSec * 22f)
+        // Glowing emissive camera status LED (dim amber when sweeping, bright YELLOW warning, pulsing RED lock)
+        val pulse = if (redLockActive || isTracking || detectProgress > 0.02f) {
+            0.55f + 0.45f * sin(timeSec * (if (redLockActive) 28f else 16f))
         } else {
             0.65f + 0.35f * sin(timeSec * 3.2f + phaseOffset)
         }
         val ledX = if (facingLeft) x - 14f else x + 10f
         val ledY = y + 6f
-        if (isTracking || detectProgress > 0.1f) {
-            renderer.drawSolidRect(ledX - 3f, ledY - 3f, 10f, 10f, 1f, 0.15f, 0.12f, 0.35f * pulse, 1.0f * pulse, 0.12f, 0.08f)
-            renderer.drawSolidRect(ledX, ledY, 4f, 4f, 1f, 0.25f, 0.20f, 1f, 1.2f * pulse, 0.18f, 0.12f)
-        } else {
-            renderer.drawSolidRect(ledX, ledY, 4f, 4f, 0.85f, 0.25f, 0.18f, 0.9f, 0.85f * pulse, 0.22f * pulse, 0.12f)
+        when {
+            redLockActive -> {
+                renderer.drawSolidRect(ledX - 3f, ledY - 3f, 10f, 10f, 1f, 0.14f, 0.10f, 0.38f * pulse, 1.1f * pulse, 0.12f, 0.08f)
+                renderer.drawSolidRect(ledX, ledY, 4f, 4f, 1f, 0.20f, 0.16f, 1f, 1.3f * pulse, 0.16f, 0.10f)
+            }
+            isTracking || detectProgress > 0.02f -> {
+                renderer.drawSolidRect(ledX - 3f, ledY - 3f, 10f, 10f, 1f, 0.86f, 0.12f, 0.35f * pulse, 1.0f * pulse, 0.84f * pulse, 0.10f)
+                renderer.drawSolidRect(ledX, ledY, 4f, 4f, 1f, 0.90f, 0.18f, 1f, 1.2f * pulse, 0.92f * pulse, 0.16f)
+            }
+            else -> {
+                renderer.drawSolidRect(ledX, ledY, 4f, 4f, 0.85f, 0.25f, 0.18f, 0.9f, 0.85f * pulse, 0.22f * pulse, 0.12f)
+            }
         }
     }
 }

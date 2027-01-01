@@ -26,6 +26,10 @@ class SearchDroneAI(
     var facing: Float = initialFacing
     var detectProgress: Float = 0f
     var isLocking: Boolean = false
+    var redLockActive: Boolean = false
+    private var redLockTimer: Float = 0f
+    private val yellowDurationSec: Float = 1.75f
+    private val redTelegraphSec: Float = 0.50f
     var destroyed: Boolean = false
     private var phase: Float = phaseOffset
     private var stunCooldown: Float = 0f
@@ -76,6 +80,8 @@ class SearchDroneAI(
         if (!enabled || destroyed) {
             detectProgress = 0f
             isLocking = false
+            redLockActive = false
+            redLockTimer = 0f
             return
         }
         phase += dt
@@ -114,29 +120,50 @@ class SearchDroneAI(
         if (spotted) {
             val targetAng = ang.coerceIn(0.65f, 2.50f)
             light.angleRad += (targetAng - light.angleRad) * min(1f, dt * 5.2f)
-            detectProgress = min(1f, detectProgress + dt * 0.65f)
-            if (detectProgress >= 0.35f && stunCooldown <= 0f) {
-                audio.playSfx("soldier_radio", 0.50f, ((x - player.x) / 480f).coerceIn(-1f, 1f), 1.45f)
-                onAlertBackup(player.x)
-                stunCooldown = 2.6f
-            }
-            if (detectProgress >= 1f) {
-                detectProgress = 0.2f
-                audio.playSfx("alert_sting", 0.90f)
-                onZapPlayer(spotX, spotY, player.centerX(), player.centerY())
+            if (redLockActive) {
+                redLockTimer -= dt
+                if (redLockTimer <= 0f) {
+                    redLockActive = false
+                    detectProgress = 0.2f
+                    onZapPlayer(spotX, spotY, player.centerX(), player.centerY())
+                }
+            } else {
+                detectProgress = min(1f, detectProgress + dt / yellowDurationSec)
+                if (detectProgress >= 1f) {
+                    redLockActive = true
+                    redLockTimer = redTelegraphSec
+                    audio.playSfx("alert_sting", 0.90f)
+                    if (stunCooldown <= 0f) {
+                        audio.playSfx("soldier_radio", 0.50f, ((x - player.x) / 480f).coerceIn(-1f, 1f), 1.45f)
+                        onAlertBackup(player.x)
+                        stunCooldown = 2.6f
+                    }
+                }
             }
         } else {
+            redLockActive = false
+            redLockTimer = 0f
             val sweepBase = if (facing > 0f) (Math.PI * 0.44).toFloat() else (Math.PI * 0.56).toFloat()
             val targetAng = sweepBase + sin(phase * 1.15f) * 0.36f
             light.angleRad += (targetAng - light.angleRad) * min(1f, dt * 3.5f)
-            detectProgress = max(0f, detectProgress - dt * 0.42f)
+            detectProgress = max(0f, detectProgress - dt * 0.52f)
         }
 
-        // Shift beam color from tactical ice-cyan -> warning amber -> crimson lock!
-        val w = detectProgress.coerceIn(0f, 1f)
-        light.r = 0.78f + 0.22f * w
-        light.g = 0.92f * (1f - w * 0.80f)
-        light.b = 1.00f * (1f - w * 0.86f)
+        // Clear 3-stage drone beam: ice-cyan -> vivid YELLOW (1.75s min) -> pulsing RED (0.50s lock) -> zap!
+        when {
+            redLockActive -> {
+                light.r = 1.0f; light.g = 0.14f; light.b = 0.10f
+                light.intensity = 1.42f + 0.26f * sin(phase * 18f)
+            }
+            spotted || detectProgress > 0.02f -> {
+                light.r = 1.0f; light.g = 0.86f; light.b = 0.12f
+                light.intensity = 1.28f
+            }
+            else -> {
+                light.r = 0.78f; light.g = 0.92f; light.b = 1.00f
+                light.intensity = 1.05f
+            }
+        }
 
         animator.play(if (isLocking || detectProgress > 0.2f) "alert_lock" else "hover_patrol")
         animator.update(dt)
@@ -158,11 +185,11 @@ class SearchDroneAI(
             tintR = if (!enabled) 0.55f else 1.0f,
             tintG = if (!enabled) 0.58f else 1.0f,
             tintB = if (!enabled) 0.62f else 1.0f,
-            outlineR = if (!enabled) 0.25f else if (isLocking) 1.0f else 0.55f,
-            outlineG = if (!enabled) 0.28f else if (isLocking) 0.25f else 0.82f,
-            outlineB = if (!enabled) 0.30f else if (isLocking) 0.20f else 0.96f,
-            outlineA = if (!enabled) 0.14f else if (isLocking) 0.52f else 0.28f,
-            emissiveScale = if (!enabled) 0.08f else if (isLocking) 1.85f else 1.25f
+            outlineR = if (!enabled) 0.25f else if (redLockActive || isLocking || detectProgress > 0.02f) 1.0f else 0.55f,
+            outlineG = if (!enabled) 0.28f else if (redLockActive) 0.18f else if (isLocking || detectProgress > 0.02f) 0.86f else 0.82f,
+            outlineB = if (!enabled) 0.30f else if (redLockActive) 0.14f else if (isLocking || detectProgress > 0.02f) 0.14f else 0.96f,
+            outlineA = if (!enabled) 0.14f else if (redLockActive) 0.58f else if (isLocking || detectProgress > 0.02f) 0.48f else 0.28f,
+            emissiveScale = if (!enabled) 0.08f else if (redLockActive) 1.95f else if (isLocking || detectProgress > 0.02f) 1.55f else 1.25f
         )
     }
 }
