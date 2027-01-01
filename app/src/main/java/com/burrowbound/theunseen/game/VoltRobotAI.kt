@@ -70,12 +70,48 @@ class VoltRobotAI(
         const val YELLOW_CONFIRM_MIN = 1.65f
         const val YELLOW_CONFIRM_MAX = 2.40f
         const val RED_PRE_SHOT_DELAY = 0.55f
+
+        // Per-frame world-space offsets measured from volt_robot_emissive.png (drawW=114, drawH=142, yOff=15.1)
+        private val VISOR_FRONT_X = floatArrayOf(
+            1.3f, 0.0f, 0.0f, 1.3f, 2.7f, 2.7f, // idle_scan (0..5)
+            4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, // patrol_walk (6..13)
+            5.3f, 3.6f, 3.6f, 5.3f, 7.1f, 7.1f, // suspicious (14..19)
+            7.6f, 7.6f, 7.6f, 7.6f, 7.6f, 7.6f, // alert_run (20..25)
+            1.3f, 4.9f, 6.7f, // electrocute (26..28)
+            1.3f, -8.9f, -13.8f // short_circuit (29..31)
+        )
+        private val VISOR_Y = floatArrayOf(
+            -89.9f, -92.2f, -92.2f, -89.9f, -88.2f, -88.2f, // idle_scan
+            -89.2f, -88.8f, -87.3f, -88.8f, -89.2f, -88.8f, -87.3f, -88.8f, // patrol_walk
+            -88.3f, -90.4f, -90.4f, -88.3f, -85.0f, -85.0f, // suspicious
+            -87.4f, -86.2f, -86.2f, -87.4f, -86.2f, -86.2f, // alert_run
+            -89.9f, -88.4f, -87.4f, // electrocute
+            -89.9f, -83.5f, -80.0f // short_circuit
+        )
+        private val PRONG_TIP_X = floatArrayOf(
+            40.5f, 41.0f, 41.0f, 40.5f, 40.1f, 40.1f,
+            41.0f, 41.4f, 41.4f, 41.4f, 41.0f, 40.5f, 40.5f, 40.5f,
+            41.0f, 41.9f, 41.9f, 41.0f, 37.9f, 37.9f,
+            42.3f, 42.8f, 42.8f, 42.3f, 41.9f, 41.9f,
+            40.5f, 46.8f, 49.4f,
+            40.5f, 37.9f, 36.1f
+        )
+        private val PRONG_TIP_Y = floatArrayOf(
+            -64.6f, -69.4f, -69.4f, -64.6f, -59.8f, -59.8f,
+            -61.0f, -62.6f, -62.5f, -62.6f, -61.0f, -58.3f, -56.2f, -58.3f,
+            -56.3f, -64.4f, -64.4f, -56.3f, -48.7f, -48.7f,
+            -60.6f, -62.1f, -62.1f, -60.6f, -56.7f, -56.7f,
+            -66.2f, -63.0f, -61.1f,
+            -66.2f, -57.8f, -38.9f
+        )
     }
+
+    private fun frameIdx(): Int = animator.currentFrameIndex().coerceIn(0, VISOR_FRONT_X.lastIndex)
 
     val headlamp = LightSource(
         id = "volt_lamp_$id",
-        x = x,
-        y = y - 110f,
+        x = x + initialFacing * VISOR_FRONT_X[0],
+        y = y + VISOR_Y[0],
         angleRad = if (facing > 0f) 0.14f else Math.PI.toFloat() - 0.14f,
         coneHalfAngleRad = 0.36f,
         range = 390f,
@@ -86,8 +122,13 @@ class VoltRobotAI(
         canDetectPlayer = false
     )
 
-    fun muzzleX(): Float = x + facing * 48f
-    fun muzzleY(): Float = y - 82f
+    init {
+        animator.play("patrol_walk")
+        updateHeadlamp(0f)
+    }
+
+    fun muzzleX(): Float = x + facing * PRONG_TIP_X[frameIdx()]
+    fun muzzleY(): Float = y + PRONG_TIP_Y[frameIdx()]
     fun centerX(): Float = x
     fun centerY(): Float = y - 68f
 
@@ -157,8 +198,9 @@ class VoltRobotAI(
     ): Boolean {
         if (isDead || isPossessed || rebootTimer > 0f || rogue.id == id || rogue.isDead) return false
         if (rogue.rogueExposedTimer <= 0f) return false
-        val eyeX = x + facing * 14f
-        val eyeY = y - 92f
+        val fi = frameIdx()
+        val eyeX = x + facing * VISOR_FRONT_X[fi]
+        val eyeY = y + VISOR_Y[fi]
         val dx = rogue.centerX() - eyeX
         val dy = rogue.centerY() - eyeY
         val dist = hypot(dx, dy)
@@ -541,8 +583,9 @@ class VoltRobotAI(
             else -> sin(animTime * 3.4f) * 0.04f
         }
         flashSweepAngle += (baseAngle + sweep - flashSweepAngle) * min(1f, dt * 8f + 0.16f)
-        headlamp.x = x + facing * 18f
-        headlamp.y = y - 92f
+        val fi = frameIdx()
+        headlamp.x = x + facing * VISOR_FRONT_X[fi]
+        headlamp.y = y + VISOR_Y[fi]
         headlamp.angleRad = flashSweepAngle
     }
 

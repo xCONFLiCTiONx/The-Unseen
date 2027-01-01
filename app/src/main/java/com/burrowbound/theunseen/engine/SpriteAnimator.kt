@@ -34,12 +34,17 @@ class SpriteAnimator(private val meta: SpriteSheetMeta) {
         return isFootstep
     }
 
-    /** Returns UV rect (u0, v0, u1, v1) in OpenGL texture coordinates (v=0 bottom, v=1 top). */
-    fun currentUvRect(): FloatArray {
+    /** Returns the active atlas frame index (0..cols*rows-1). */
+    fun currentFrameIndex(): Int {
         val clip = meta.clips[currentClip] ?: meta.clips.values.first()
         val rawIdx = (timer * clip.fps).toInt()
         val frameInClip = if (clip.loop) ((rawIdx % clip.count) + clip.count) % clip.count else rawIdx.coerceIn(0, clip.count - 1)
-        val idx = clip.start + frameInClip
+        return clip.start + frameInClip
+    }
+
+    /** Returns UV rect (u0, v0, u1, v1) in OpenGL texture coordinates (v=0 bottom, v=1 top). */
+    fun currentUvRect(): FloatArray {
+        val idx = currentFrameIndex()
         val col = idx % meta.cols
         val rowFromTop = idx / meta.cols
         val u0 = col.toFloat() / meta.cols

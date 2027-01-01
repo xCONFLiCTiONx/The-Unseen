@@ -60,13 +60,70 @@ class SoldierAI(
         const val YELLOW_CONFIRM_MIN = 1.65f
         const val YELLOW_CONFIRM_MAX = 2.40f
         const val RED_PRE_SHOT_DELAY = 0.55f
+
+        // Per-frame world-space offsets measured from soldier_emissive.png / soldier_albedo.png (drawW=114, drawH=171, yOff=18.0)
+        private val FLASH_LENS_X = floatArrayOf(
+            30.0f, 30.3f, 30.3f, 30.0f, 29.1f, 29.1f, // idle_scan (0..5)
+            30.0f, 30.3f, 30.3f, 30.3f, 30.0f, 29.8f, 29.7f, 29.8f, // patrol_walk (6..13)
+            28.7f, 30.7f, 30.7f, 28.7f, 25.1f, 25.1f, // suspicious (14..19)
+            30.6f, 31.0f, 31.1f, 31.0f, 30.6f, 30.2f, 29.9f, 30.2f, // alert_run (20..27)
+            30.0f, 29.6f, 28.1f, 25.6f // capture (28..31)
+        )
+        private val FLASH_LENS_Y = floatArrayOf(
+            -77.5f, -82.5f, -82.5f, -77.5f, -72.4f, -72.4f, // idle_scan
+            -76.2f, -77.0f, -76.5f, -77.0f, -76.2f, -74.3f, -72.6f, -74.3f, // patrol_walk
+            -68.1f, -76.0f, -76.0f, -68.1f, -61.0f, -61.0f, // suspicious
+            -73.2f, -74.8f, -74.0f, -74.8f, -73.2f, -70.2f, -67.4f, -70.2f, // alert_run
+            -80.9f, -74.0f, -67.3f, -60.7f // capture
+        )
+        private val RIFLE_PITCH_RAD = floatArrayOf(
+            0.0f, -0.123f, -0.123f, 0.0f, 0.159f, 0.159f, // idle_scan
+            0.040f, -0.002f, -0.003f, -0.002f, 0.040f, 0.067f, 0.106f, 0.067f, // patrol_walk
+            0.207f, 0.028f, 0.028f, 0.207f, 0.404f, 0.404f, // suspicious
+            0.050f, 0.001f, 0.044f, 0.001f, 0.050f, 0.126f, 0.186f, 0.126f, // alert_run
+            -0.072f, 0.076f, 0.242f, 0.420f // capture
+        )
+        private val MUZZLE_X = floatArrayOf(
+            42.8f, 42.8f, 42.8f, 42.8f, 42.3f, 42.3f,
+            42.8f, 43.2f, 43.2f, 43.2f, 42.8f, 42.8f, 42.8f, 42.8f,
+            41.9f, 43.6f, 43.6f, 41.9f, 38.3f, 38.3f,
+            43.6f, 43.6f, 44.1f, 43.6f, 43.6f, 43.2f, 43.2f, 43.2f,
+            42.8f, 42.8f, 41.4f, 38.7f
+        )
+        private val MUZZLE_Y = floatArrayOf(
+            -80.9f, -87.5f, -87.5f, -80.9f, -73.7f, -73.7f,
+            -79.1f, -80.4f, -80.0f, -80.4f, -79.1f, -76.9f, -74.6f, -76.9f,
+            -68.8f, -79.1f, -79.1f, -68.8f, -59.0f, -59.0f,
+            -76.0f, -78.2f, -76.9f, -78.2f, -76.0f, -72.0f, -68.4f, -72.0f,
+            -85.3f, -76.4f, -67.5f, -58.6f
+        )
+        private val VISOR_X = floatArrayOf(
+            -6.8f, -7.5f, -7.5f, -6.8f, -6.2f, -6.2f,
+            -5.4f, -5.4f, -5.3f, -5.4f, -5.4f, -5.4f, -5.3f, -5.4f,
+            -2.6f, -3.2f, -3.2f, -2.6f, -2.1f, -2.1f,
+            -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
+            -8.0f, -5.7f, -3.5f, -1.3f
+        )
+        private val VISOR_Y = floatArrayOf(
+            -109.8f, -111.3f, -111.3f, -109.8f, -108.2f, -108.2f,
+            -110.2f, -109.8f, -108.6f, -109.8f, -110.2f, -109.8f, -108.6f, -109.8f,
+            -107.0f, -108.6f, -108.6f, -107.0f, -105.4f, -105.4f,
+            -108.7f, -107.9f, -106.0f, -107.9f, -108.7f, -107.9f, -106.0f, -107.9f,
+            -110.2f, -109.3f, -108.2f, -107.0f
+        )
     }
+
+    private fun frameIdx(): Int = animator.currentFrameIndex().coerceIn(0, FLASH_LENS_X.lastIndex)
+    private fun muzzleX(): Float = x + facing * MUZZLE_X[frameIdx()]
+    private fun muzzleY(): Float = y + MUZZLE_Y[frameIdx()]
+    private fun visorX(): Float = x + facing * VISOR_X[frameIdx()]
+    private fun visorY(): Float = y + VISOR_Y[frameIdx()]
 
     val flashlight = LightSource(
         id = "flash_$id",
-        x = x,
-        y = y - 102f,
-        angleRad = if (facing > 0f) 0f else Math.PI.toFloat(),
+        x = x + initialFacing * FLASH_LENS_X[0],
+        y = y + FLASH_LENS_Y[0],
+        angleRad = if (facing > 0f) RIFLE_PITCH_RAD[0] else Math.PI.toFloat() - RIFLE_PITCH_RAD[0],
         coneHalfAngleRad = 0.34f,
         range = 390f,
         intensity = 1.15f,
@@ -75,6 +132,11 @@ class SoldierAI(
         zHeight = 95f,
         canDetectPlayer = false
     )
+
+    init {
+        animator.play(if (isStationary) "idle_scan" else "patrol_walk")
+        updateFlashlight(0f)
+    }
 
     fun kill() {
         if (isDead) return
@@ -90,8 +152,8 @@ class SoldierAI(
         onShootRogue: (Float, Float, VoltRobotAI) -> Unit
     ): Boolean {
         if (isDead || rogue.isDead || rogue.rogueExposedTimer <= 0f) return false
-        val eyeX = x + facing * 12f
-        val eyeY = y - 134f
+        val eyeX = visorX()
+        val eyeY = visorY()
         val dx = rogue.centerX() - eyeX
         val dy = rogue.centerY() - eyeY
         val dist = hypot(dx, dy)
@@ -100,7 +162,7 @@ class SoldierAI(
             if (Raycast2D.hasLineOfSight(eyeX, eyeY, rogue.centerX(), rogue.centerY(), solids)) {
                 facing = if (dx >= 0f) 1f else -1f
                 audio.playSfx("alert_sting", 0.72f)
-                onShootRogue(x + facing * 38f, y - 106f, rogue)
+                onShootRogue(muzzleX(), muzzleY(), rogue)
                 return true
             }
         }
@@ -296,7 +358,7 @@ class SoldierAI(
                         facing = if (fireTargetX >= x) 1f else -1f
                         aimTimer -= dt
                         if (aimTimer <= 0f) {
-                            onShootPlayer(x + facing * 38f, y - 106f, fireTargetX, fireTargetY)
+                            onShootPlayer(muzzleX(), muzzleY(), fireTargetX, fireTargetY)
                             aimTimer = 0.78f
                         }
                         stateTimer = 4.0f
@@ -453,9 +515,7 @@ class SoldierAI(
                         facing = if (fireTargetX >= x) 1f else -1f
                         aimTimer -= dt
                         if (aimTimer <= 0f) {
-                            val muzzleX = x + facing * 38f
-                            val muzzleY = y - 106f
-                            onShootPlayer(muzzleX, muzzleY, fireTargetX, fireTargetY)
+                            onShootPlayer(muzzleX(), muzzleY(), fireTargetX, fireTargetY)
                             aimTimer = 0.78f
                         }
                         stateTimer = 4.0f
@@ -519,15 +579,11 @@ class SoldierAI(
     }
 
     private fun updateFlashlight(dt: Float) {
-        val baseAngle = if (facing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
-        val sweep = when (state) {
-            SoldierState.SEARCH, SoldierState.SUSPICIOUS -> sin(animTime * 2.5f) * 0.34f
-            SoldierState.IDLE -> sin(animTime * 1.1f) * 0.18f
-            else -> sin(animTime * 3.8f) * 0.04f
-        }
-        flashSweepAngle += (baseAngle + sweep - flashSweepAngle) * min(1f, dt * 8f + 0.15f)
-        flashlight.x = x + facing * 34f
-        flashlight.y = y - 102f
+        val fi = frameIdx()
+        val pitch = RIFLE_PITCH_RAD[fi]
+        flashSweepAngle = if (facing > 0f) pitch else Math.PI.toFloat() - pitch
+        flashlight.x = x + facing * FLASH_LENS_X[fi]
+        flashlight.y = y + FLASH_LENS_Y[fi]
         flashlight.angleRad = flashSweepAngle
         val pen = sightPenaltyFactor.coerceIn(0.45f, 1.0f)
         val intPen = sightPenaltyFactor.coerceIn(0.55f, 1.0f)

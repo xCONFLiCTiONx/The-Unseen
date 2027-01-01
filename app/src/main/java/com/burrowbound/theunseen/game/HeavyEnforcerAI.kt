@@ -53,13 +53,56 @@ class HeavyEnforcerAI(
         const val YELLOW_CONFIRM_MIN = 1.70f
         const val YELLOW_CONFIRM_MAX = 2.45f
         const val RED_PRE_SHOT_DELAY = 0.55f
+
+        // Per-frame world-space offsets measured from heavy_emissive.png (drawW=144, drawH=192, yOff=19.5)
+        private val CANNON_LENS_X = floatArrayOf(
+            48.2f, 48.0f, 48.0f, 48.2f, 47.8f, 47.8f, // idle_scan (0..5)
+            47.7f, 47.9f, 47.9f, 47.9f, 47.7f, 47.5f, 47.4f, 47.5f, // patrol_walk (6..13)
+            46.5f, 47.7f, 47.7f, 46.5f, 42.7f, 42.7f, // suspicious (14..19)
+            47.4f, 47.5f, 47.5f, 47.5f, 47.4f, 47.1f, 46.9f, 47.1f, // alert_march (20..27)
+            48.2f, 47.9f, 47.5f, 47.9f // arc_fire (28..31)
+        )
+        private val CANNON_LENS_Y = floatArrayOf(
+            -81.0f, -88.1f, -88.1f, -81.0f, -74.6f, -74.6f, // idle_scan
+            -76.7f, -78.5f, -78.4f, -78.5f, -76.7f, -74.2f, -72.4f, -74.2f, // patrol_walk
+            -68.7f, -80.7f, -80.7f, -68.7f, -57.0f, -57.0f, // suspicious
+            -76.6f, -78.9f, -78.4f, -78.9f, -76.6f, -73.4f, -70.3f, -73.4f, // alert_march
+            -83.2f, -91.1f, -94.6f, -91.1f // arc_fire
+        )
+        private val CANNON_PITCH_RAD = floatArrayOf(
+            0.035f, -0.071f, -0.071f, 0.035f, 0.141f, 0.141f, // idle_scan
+            0.105f, 0.068f, 0.052f, 0.068f, 0.105f, 0.142f, 0.157f, 0.142f, // patrol_walk
+            0.227f, 0.015f, 0.015f, 0.227f, 0.439f, 0.439f, // suspicious
+            0.087f, 0.038f, 0.017f, 0.038f, 0.087f, 0.137f, 0.157f, 0.137f, // alert_march
+            0.0f, -0.151f, -0.151f, 0.0f // arc_fire
+        )
+        private val VISOR_X = floatArrayOf(
+            -3.3f, -3.8f, -3.8f, -3.3f, -2.8f, -2.8f,
+            -0.4f, -0.4f, -0.5f, -0.4f, -0.4f, -0.4f, -0.5f, -0.4f,
+            1.6f, 1.6f, 1.6f, 1.6f, 1.6f, 1.6f,
+            2.8f, 2.9f, 2.8f, 2.9f, 2.8f, 2.9f, 2.8f, 2.9f,
+            -3.3f, -6.3f, -7.7f, -6.3f
+        )
+        private val VISOR_Y = floatArrayOf(
+            -126.6f, -128.3f, -128.3f, -126.6f, -124.6f, -124.6f,
+            -125.5f, -125.1f, -123.8f, -125.1f, -125.5f, -125.1f, -123.8f, -125.1f,
+            -123.9f, -123.9f, -123.9f, -123.9f, -123.9f, -123.9f,
+            -123.7f, -122.8f, -121.3f, -122.8f, -123.7f, -122.8f, -121.3f, -122.8f,
+            -126.6f, -127.8f, -128.4f, -127.8f
+        )
     }
+
+    private fun frameIdx(): Int = animator.currentFrameIndex().coerceIn(0, CANNON_LENS_X.lastIndex)
+    private fun lensX(): Float = x + facing * CANNON_LENS_X[frameIdx()]
+    private fun lensY(): Float = y + CANNON_LENS_Y[frameIdx()]
+    private fun visorX(): Float = x + facing * VISOR_X[frameIdx()]
+    private fun visorY(): Float = y + VISOR_Y[frameIdx()]
 
     val floodlight = LightSource(
         id = "heavy_flood_$id",
-        x = x,
-        y = y - 108f,
-        angleRad = if (facing > 0f) 0.1f else Math.PI.toFloat() - 0.1f,
+        x = x + initialFacing * CANNON_LENS_X[0],
+        y = y + CANNON_LENS_Y[0],
+        angleRad = if (facing > 0f) CANNON_PITCH_RAD[0] else Math.PI.toFloat() - CANNON_PITCH_RAD[0],
         coneHalfAngleRad = 0.42f,
         range = 460f,
         intensity = 1.22f,
@@ -68,6 +111,11 @@ class HeavyEnforcerAI(
         zHeight = 105f,
         canDetectPlayer = false
     )
+
+    init {
+        animator.play("patrol_walk")
+        updateFloodlight()
+    }
 
     fun kill() {
         if (isDead) return
@@ -82,8 +130,8 @@ class HeavyEnforcerAI(
         onArcRogue: (Float, Float, VoltRobotAI) -> Unit
     ): Boolean {
         if (isDead || rogue.isDead || rogue.rogueExposedTimer <= 0f) return false
-        val eyeX = x + facing * 14f
-        val eyeY = y - 150f
+        val eyeX = visorX()
+        val eyeY = visorY()
         val dx = rogue.centerX() - eyeX
         val dy = rogue.centerY() - eyeY
         val dist = hypot(dx, dy)
@@ -92,7 +140,7 @@ class HeavyEnforcerAI(
             if (Raycast2D.hasLineOfSight(eyeX, eyeY, rogue.centerX(), rogue.centerY(), solids)) {
                 facing = if (dx >= 0f) 1f else -1f
                 audio.playSfx("alert_sting", 0.80f)
-                onArcRogue(x + facing * 48f, y - 108f, rogue)
+                onArcRogue(lensX(), lensY(), rogue)
                 return true
             }
         }
@@ -305,9 +353,7 @@ class HeavyEnforcerAI(
                     facing = if (fireTargetX >= x) 1f else -1f
                     chargeTimer -= dt
                     if (chargeTimer <= 0f) {
-                        val mx = x + facing * 48f
-                        val my = y - 108f
-                        onArcFire(mx, my, fireTargetX, fireTargetY)
+                        onArcFire(lensX(), lensY(), fireTargetX, fireTargetY)
                         chargeTimer = 0.95f
                     }
                     stateTimer = 4.5f
@@ -337,11 +383,7 @@ class HeavyEnforcerAI(
             }
         }
 
-        floodlight.x = x + facing * 44f
-        floodlight.y = y - 108f
-        val baseAng = if (facing > 0f) 0.10f else Math.PI.toFloat() - 0.10f
-        val sweep = if (state == SoldierState.SEARCH) sin(animTime * 2.2f) * 0.28f else sin(animTime * 1.4f) * 0.05f
-        floodlight.angleRad = baseAng + sweep
+        updateFloodlight()
         when {
             state == SoldierState.ALERT -> {
                 floodlight.r = 1.0f; floodlight.g = 0.14f; floodlight.b = 0.10f
@@ -360,6 +402,14 @@ class HeavyEnforcerAI(
                 floodlight.intensity = 1.22f
             }
         }
+    }
+
+    private fun updateFloodlight() {
+        val fi = frameIdx()
+        floodlight.x = x + facing * CANNON_LENS_X[fi]
+        floodlight.y = y + CANNON_LENS_Y[fi]
+        val pitch = CANNON_PITCH_RAD[fi]
+        floodlight.angleRad = if (facing > 0f) pitch else Math.PI.toFloat() - pitch
     }
 
     private fun applyVerticalPhysics(

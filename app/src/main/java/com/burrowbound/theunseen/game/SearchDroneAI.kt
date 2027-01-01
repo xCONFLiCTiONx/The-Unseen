@@ -35,10 +35,25 @@ class SearchDroneAI(
     private var stunCooldown: Float = 0f
     val animator = SpriteAnimator(sheetMeta)
 
+    companion object {
+        // Per-frame world-space offsets to white SpotLens measured from drone_emissive.png (drawW=112, drawH=84, centered)
+        private val SPOT_LENS_X = floatArrayOf(
+            23.2f, 26.1f, 27.4f, 26.1f, 23.2f, 20.1f, 18.8f, 20.1f, // hover_patrol (0..7)
+            19.3f, 20.9f, 21.7f, 20.9f, 19.3f, 17.4f, 16.6f, 17.4f // alert_lock (8..15)
+        )
+        private val SPOT_LENS_Y = floatArrayOf(
+            19.1f, 17.7f, 16.9f, 17.7f, 19.1f, 20.2f, 20.5f, 20.2f, // hover_patrol
+            21.5f, 21.1f, 20.7f, 21.1f, 21.5f, 22.0f, 22.2f, 22.0f // alert_lock
+        )
+    }
+
+    private fun spotX(): Float = x + facing * SPOT_LENS_X[animator.currentFrameIndex().coerceIn(0, SPOT_LENS_X.lastIndex)]
+    private fun spotY(): Float = y + SPOT_LENS_Y[animator.currentFrameIndex().coerceIn(0, SPOT_LENS_Y.lastIndex)]
+
     val light = LightSource(
         id = "drone_spot_$id",
-        x = x,
-        y = y + 18f,
+        x = x + initialFacing * SPOT_LENS_X[0],
+        y = y + SPOT_LENS_Y[0],
         angleRad = (Math.PI * 0.5).toFloat(),
         coneHalfAngleRad = 0.28f,
         range = 420f,
@@ -49,6 +64,10 @@ class SearchDroneAI(
         canDetectPlayer = false
     )
 
+    init {
+        animator.play("hover_patrol")
+    }
+
     fun checkWitnessRogueRobot(
         rogue: VoltRobotAI,
         solids: List<Rect2D>,
@@ -56,8 +75,8 @@ class SearchDroneAI(
         onZapRogue: (Float, Float, VoltRobotAI) -> Unit
     ): Boolean {
         if (!enabled || destroyed || rogue.isDead || rogue.rogueExposedTimer <= 0f) return false
-        val spotX = x + facing * 14f
-        val spotY = y + 18f
+        val spotX = spotX()
+        val spotY = spotY()
         val dist = hypot(rogue.centerX() - spotX, rogue.centerY() - spotY)
         if (dist < 460f && Raycast2D.hasLineOfSight(spotX, spotY, rogue.centerX(), rogue.centerY(), solids)) {
             facing = if (rogue.x >= x) 1f else -1f
@@ -101,8 +120,8 @@ class SearchDroneAI(
         }
         y = baseY + sin(phase * 2.1f) * 14f
 
-        val spotX = x + facing * 14f
-        val spotY = y + 18f
+        val spotX = spotX()
+        val spotY = spotY()
         light.x = spotX
         light.y = spotY
 
@@ -167,6 +186,8 @@ class SearchDroneAI(
 
         animator.play(if (isLocking || detectProgress > 0.2f) "alert_lock" else "hover_patrol")
         animator.update(dt)
+        light.x = spotX()
+        light.y = spotY()
     }
 
     fun render(renderer: Renderer2D, tex: TexturePair) {
