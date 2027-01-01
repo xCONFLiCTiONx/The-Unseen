@@ -87,6 +87,9 @@ class UnseenGLSurfaceView(
     private val warpDuration = 0.72f
     private val explosions = mutableListOf<ExplosionFX>()
     private var linkCyclePrevDir = 0
+    private var obsFocusBiasX = 0f
+    private var obsFocusBiasTimer = 0f
+    private var unlockPulseAccum = 0f
     private var linkBtnCx = 0f; private var linkBtnCy = 0f; private var linkBtnR = 46f
     private var linkAct1Cx = 0f; private var linkAct1Cy = 0f; private var linkAct1R = 52f // LURE / RUN
     private var linkAct2Cx = 0f; private var linkAct2Cy = 0f; private var linkAct2R = 52f // SHUT OFF / BLOW UP
@@ -189,8 +192,8 @@ class UnseenGLSurfaceView(
         audio.sfxVolume = prefs.getFloat("vol_sfx", 0.96f).coerceIn(0f, 1f)
         brightnessOffset = prefs.getFloat("brightness_v2", 0.0f).coerceIn(-0.50f, 0.50f)
         strobeEnabled = prefs.getBoolean("strobe_enabled", false)
-        checkpointX = prefs.getFloat("cp_x", 210f)
-        checkpointY = prefs.getFloat("cp_y", 540f)
+        checkpointX = prefs.getFloat("cp_v4_x", 210f)
+        checkpointY = prefs.getFloat("cp_v4_y", 540f)
         audio.applyMusicVolume()
     }
 
@@ -206,7 +209,7 @@ class UnseenGLSurfaceView(
 
     private fun saveCheckpoint(cx: Float, cy: Float) {
         checkpointX = cx; checkpointY = cy
-        prefs.edit().putFloat("cp_x", cx).putFloat("cp_y", cy).apply()
+        prefs.edit().putFloat("cp_v4_x", cx).putFloat("cp_v4_y", cy).apply()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -253,7 +256,7 @@ class UnseenGLSurfaceView(
         level = Chapter1Containment(soldierMeta, dogMeta, droneMeta, heavyMeta, voltMeta)
         player = AlienPlayer(level.startX, level.startY, alienMeta)
         dummySafePlayer = AlienPlayer(-99999f, -99999f, alienMeta).apply { isHidden = true; isDead = true }
-        atmosphere = AtmosphereSystem(level.worldWidth, level.ceilingY, level.floorY, level.exteriorStartX)
+        atmosphere = AtmosphereSystem(level.worldWidth, level.ceilingY, level.floorY, level.exteriorStartX, level.obsShift)
         audio.startStems()
 
         if (debugStartX >= 0f) {
@@ -467,7 +470,15 @@ class UnseenGLSurfaceView(
         val allLights = level.allLights()
         val emittedSounds = mutableListOf<SoundEvent>()
 
-        // Sync controllable devices linked to moving cameras/drones & tick lure/overheat states!
+        // Sync controllable devices, alarm speakers, temporary blackouts & multi-second door unlocks!
+        if (obsFocusBiasTimer > 0f) {
+            obsFocusBiasTimer = max(0f, obsFocusBiasTimer - dt)
+            if (obsFocusBiasTimer <= 0f) obsFocusBiasX = 0f
+        }
+        for (spk in level.speakers) {
+            if (spk.ringTimer > 0f) spk.ringTimer = max(0f, spk.ringTimer - dt)
+            if (spk.activeFlash > 0f) spk.activeFlash = max(0f, spk.activeFlash - dt)
+        }
         for (dev in level.devices) {
             if (dev.kind == DeviceKind.CAMERA && dev.targetCameraIds.isNotEmpty()) {
                 level.cameras.firstOrNull { it.id == dev.targetCameraIds[0] }?.let { dev.x = it.x; dev.y = it.y }
@@ -477,6 +488,42 @@ class UnseenGLSurfaceView(
             }
             if (dev.lureCooldown > 0f) dev.lureCooldown = max(0f, dev.lureCooldown - dt)
             if (dev.lureRingTimer > 0f) dev.lureRingTimer = max(0f, dev.lureRingTimer - dt)
+            if (dev.blackoutTimer > 0f && !dev.exploded) {
+                dev.blackoutTimer = max(0f, dev.blackoutTimer - dt)
+                if (dev.blackoutTimer <= 0f && dev.poweredOff) {
+                    applyDevicePower(dev, off = false)
+                    audio.playSfx("switch_throw", 0.72f)
+                    showToast("POWER RESTORED")
+                }
+            }
+            if (dev.unlocking) {
+                val stillFocused = controlMode == ControlMode.DEVICE_LINK &&
+                    (currentLinkTarget() as? LinkTarget.Device)?.dev?.id == dev.id &&
+                    !dev.exploded && !dev.unlockDone
+                if (!stillFocused) {
+                    dev.unlocking = false
+                    dev.unlockProgress = 0f
+                    unlockPulseAccum = 0f
+                } else {
+                    dev.unlockProgress = min(1f, dev.unlockProgress + dt / max(0.5f, dev.unlockDurationSec))
+                    unlockPulseAccum += dt
+                    if (unlockPulseAccum >= 0.42f) {
+                        unlockPulseAccum = 0f
+                        audio.playSfx("switch_throw", 0.24f, 0f, 1.05f + dev.unlockProgress * 0.78f)
+                    }
+                    if (dev.unlockProgress >= 1f) {
+                        dev.unlocking = false
+                        unlockPulseAccum = 0f
+                        unlockDeviceDoors(dev)
+                        // Return camera & control smoothly back to the alien (stay crouched if tucked in cover!)
+                        if (dev.kind == DeviceKind.OBSERVATION_CONSOLE) {
+                            crouchToggled = true
+                            controlMode = ControlMode.ALIEN
+                            audio.playSfx("link_exit", 0.62f)
+                        }
+                    }
+                }
+            }
             if (dev.overheating) {
                 dev.overheatTimer += dt
                 if ((dev.overheatTimer * 16f).toInt() != ((dev.overheatTimer - dt) * 16f).toInt()) {
@@ -493,6 +540,10 @@ class UnseenGLSurfaceView(
                 }
             }
         }
+        // Apply Observation Chamber blackout sight penalty so the guard truly loses his visual advantage!
+        val obsConsole = level.devices.firstOrNull { it.id == "dev_obs_console" }
+        val obsBlackout = obsConsole != null && (obsConsole.poweredOff || obsConsole.exploded)
+        level.soldiers.firstOrNull { it.id == "soldier_obs_1" }?.sightPenaltyFactor = if (obsBlackout) 0.36f else 1.0f
         // Tick electrical outlet flashes & overheating Volt Robots
         for (o in level.outlets) {
             if (o.flashTimer > 0f) o.flashTimer = max(0f, o.flashTimer - dt)
@@ -623,8 +674,13 @@ class UnseenGLSurfaceView(
             )
 
             if (input.interactPressed) {
+                val nearConsole = level.devices.firstOrNull {
+                    it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y)
+                }
                 val nearOutlet = level.outlets.firstOrNull { it.isNear(player.x, player.y) }
-                if (nearOutlet != null) {
+                if (nearConsole != null) {
+                    enterLinkMode()
+                } else if (nearOutlet != null) {
                     val dest = nextOutletInCircuit(nearOutlet)
                     if (dest != null) {
                         beginOutletWarp(nearOutlet, dest)
@@ -930,9 +986,13 @@ class UnseenGLSurfaceView(
         // Dynamic Camera: centers directly on controlled device OR possessed robot OR alien!
         if (controlMode == ControlMode.DEVICE_LINK) {
             val focus = currentLinkFocusPoint()
+            val curDev = (currentLinkTarget() as? LinkTarget.Device)?.dev
             if (focus != null) {
-                val targetCamX = (focus.first - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
-                val targetCamY = (focus.second - viewH * 0.48f).coerceIn(55f, 195f)
+                val offsetX = if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) {
+                    155f + obsFocusBiasX * 0.50f
+                } else 0f
+                val targetCamX = (focus.first + offsetX - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                val targetCamY = (focus.second - viewH * (if (curDev?.kind == DeviceKind.OBSERVATION_CONSOLE) 0.58f else 0.48f)).coerceIn(55f, 195f)
                 camX += (targetCamX - camX) * min(1f, dt * 6.8f)
                 camY += (targetCamY - camY) * min(1f, dt * 6.0f)
             }
@@ -974,6 +1034,7 @@ class UnseenGLSurfaceView(
         val py = player.centerY()
         for (dev in level.devices) {
             if (dev.exploded) continue
+            if ((dev.requireProximityToLink || dev.hideInGlobalLink) && !dev.isPlayerInRange(px, player.y)) continue
             if (hypot(dev.x - px, dev.y - py) <= linkRange) {
                 list += LinkTarget.Device(dev)
             }
@@ -1015,13 +1076,20 @@ class UnseenGLSurfaceView(
             showToast("NO DEVICES IN RANGE")
             return
         }
+        // Prioritize nearby Observation Console directly when approached!
+        val obsIdx = linkTargets.indexOfFirst {
+            it is LinkTarget.Device && it.dev.kind == DeviceKind.OBSERVATION_CONSOLE && !it.dev.exploded && it.dev.isPlayerInRange(player.x, player.y)
+        }
+        if (obsIdx >= 0) linkIdx = obsIdx
         player.cancelAutoMove()
         player.vx = 0f
         controlMode = ControlMode.DEVICE_LINK
         linkCycleCooldown = 0.25f
         linkAutoReleaseTimer = 0f
+        obsFocusBiasX = 0f
+        obsFocusBiasTimer = 0f
         audio.playSfx("link_enter", 0.72f)
-        showToast("NEURAL LINK ACTIVE")
+        showToast(if (obsIdx >= 0) "CONSOLE CONNECTED" else "NEURAL LINK ACTIVE")
     }
 
     private fun exitLinkMode() {
@@ -1030,6 +1098,15 @@ class UnseenGLSurfaceView(
             return
         }
         if (controlMode == ControlMode.DEVICE_LINK) {
+            for (dev in level.devices) {
+                if (dev.unlocking) {
+                    dev.unlocking = false
+                    dev.unlockProgress = 0f
+                }
+            }
+            unlockPulseAccum = 0f
+            obsFocusBiasX = 0f
+            obsFocusBiasTimer = 0f
             controlMode = ControlMode.ALIEN
             linkAutoReleaseTimer = 0f
             audio.playSfx("link_exit", 0.65f)
@@ -1079,9 +1156,12 @@ class UnseenGLSurfaceView(
     private fun applyDevicePower(dev: ControllableDevice, off: Boolean) {
         dev.poweredOff = off
         for (lid in dev.targetLightIds) level.lights.firstOrNull { it.id == lid }?.enabled = !off
+        for (lid in dev.backupLightIds) level.lights.firstOrNull { it.id == lid }?.enabled = off
         for (cid in dev.targetCameraIds) level.cameras.firstOrNull { it.id == cid }?.enabled = !off
+        for (cid in dev.backupCameraIds) level.cameras.firstOrNull { it.id == cid }?.enabled = off
         for (did in dev.targetDroneIds) level.drones.firstOrNull { it.id == did }?.enabled = !off
         for (lid in dev.targetLaserIds) level.lasers.firstOrNull { it.id == lid }?.enabled = !off
+        dev.blackoutTimer = if (off && dev.blackoutDurationSec > 0f) dev.blackoutDurationSec else 0f
         dev.switchId?.let { sid ->
             level.switches.firstOrNull { it.id == sid }?.let { it.activated = off }
         }
@@ -1113,13 +1193,28 @@ class UnseenGLSurfaceView(
             dev.lureCooldown = 1.6f
             dev.lureRingTimer = 1.05f
         }
-        val ev = SoundEvent(x, y, 620f, 1.0f)
+        val spk = dev?.lureSpeakerId?.let { sid -> level.speakers.firstOrNull { it.id == sid } }
+        val sx = spk?.x ?: x
+        val sy = spk?.y ?: y
+        val radius = spk?.soundRadius ?: 620f
+        val ev = SoundEvent(sx, sy, radius, 1.0f)
         for (s in level.soldiers) s.hearSound(ev)
         for (vr in level.voltRobots) vr.hearSound(ev)
         for (h in level.heavies) h.hearSound(ev)
         for (dg in level.dogs) dg.hearSound(ev, audio, player.x, player.y)
-        audio.playSfx("lure_ping", 0.90f, ((x - camX - viewW * 0.5f) / 480f).coerceIn(-1f, 1f))
-        showToast("LURE PING SENT")
+        val pan = ((sx - camX - viewW * 0.5f) / 480f).coerceIn(-1f, 1f)
+        if (spk != null) {
+            spk.ringTimer = 1.65f
+            spk.activeFlash = 2.4f
+            obsFocusBiasX = spk.x - dev.x
+            obsFocusBiasTimer = 1.35f
+            audio.playSfx("alarm_distant", 0.88f, pan, 1.24f)
+            audio.playSfx("lure_ping", 0.82f, pan, 1.10f)
+            showToast("ALARM SPEAKER ACTIVE")
+        } else {
+            audio.playSfx("lure_ping", 0.90f, pan)
+            showToast("LURE PING SENT")
+        }
     }
 
     private fun applyBlastDamage(bx: Float, by: Float, radius: Float, emittedSounds: MutableList<SoundEvent>) {
@@ -1129,8 +1224,11 @@ class UnseenGLSurfaceView(
         shakeAmt = max(shakeAmt, 18f)
         hitstopTimer = 0.06f
         closeCallFlash = 0.72f
-        val blastSound = SoundEvent(bx, by, 720f, 1.0f)
+        val blastSound = SoundEvent(bx, by, 1350f, 1.0f)
         emittedSounds += blastSound
+        for (s in level.soldiers) s.hearSound(blastSound)
+        for (vr in level.voltRobots) vr.hearSound(blastSound)
+        for (h in level.heavies) h.hearSound(blastSound)
 
         var kills = 0
         for (s in level.soldiers) {
@@ -1163,14 +1261,25 @@ class UnseenGLSurfaceView(
         if (dev.exploded) return
         dev.exploded = true
         dev.overheating = false
+        dev.unlocking = false
+        dev.blackoutTimer = 0f
         applyDevicePower(dev, off = true)
+        if (dev.kind == DeviceKind.OBSERVATION_CONSOLE) {
+            level.lights.firstOrNull { it.id == "l_obs_console" }?.enabled = false
+        }
         for (cid in dev.targetCameraIds) level.cameras.firstOrNull { it.id == cid }?.let { it.destroyed = true; it.light.enabled = false }
         for (did in dev.targetDroneIds) level.drones.firstOrNull { it.id == did }?.let { it.destroyed = true; it.light.enabled = false }
-        // Blowing a door-lock relay pops the lock open loudly (prevents softlocks!)
-        if (dev.targetDoorIds.isNotEmpty()) unlockDeviceDoors(dev)
+        // Blowing a door-lock relay or console pops the magnetic lock open on power surge (prevents softlocks!)
+        val surgeOpened = dev.targetDoorIds.isNotEmpty()
+        if (surgeOpened) {
+            unlockDeviceDoors(dev)
+        }
         applyBlastDamage(dev.x, dev.y, 215f, emittedSounds)
+        if (surgeOpened && dev.kind == DeviceKind.OBSERVATION_CONSOLE) {
+            showToast("SURGE — DOOR RELEASED!")
+        }
         if (controlMode == ControlMode.DEVICE_LINK && (currentLinkTarget() as? LinkTarget.Device)?.dev?.id == dev.id) {
-            linkAutoReleaseTimer = 0.55f
+            linkAutoReleaseTimer = 0.65f
         }
     }
 
@@ -1203,7 +1312,13 @@ class UnseenGLSurfaceView(
                 val nextOff = !t.dev.poweredOff
                 applyDevicePower(t.dev, nextOff)
                 audio.playSfx("switch_throw", 0.78f)
-                showToast(if (nextOff) "DEVICE SHUT DOWN" else "POWER RESTORED")
+                showToast(
+                    when {
+                        t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && nextOff -> "BLACKOUT — BACKUP ACTIVE"
+                        nextOff -> "DEVICE SHUT DOWN"
+                        else -> "POWER RESTORED"
+                    }
+                )
             }
             is LinkTarget.Robot -> {
                 t.robot.startReboot()
@@ -1239,7 +1354,16 @@ class UnseenGLSurfaceView(
         when (val t = currentLinkTarget()) {
             is LinkTarget.Device -> {
                 if (t.dev.canUnlock) {
-                    unlockDeviceDoors(t.dev)
+                    if (t.dev.unlockDurationSec > 0f) {
+                        if (!t.dev.unlocking) {
+                            t.dev.unlocking = true
+                            unlockPulseAccum = 0f
+                            audio.playSfx("switch_throw", 0.55f, 0f, 1.35f)
+                            showToast("UNLOCKING DOOR...")
+                        }
+                    } else {
+                        unlockDeviceDoors(t.dev)
+                    }
                 } else {
                     triggerLinkLure()
                 }
@@ -1432,7 +1556,7 @@ class UnseenGLSurfaceView(
             renderer.drawSprite(wallTex, wx, level.ceilingY, drawW, level.floorY - level.ceilingY + 140f, 0f, 0f, drawW / tileW, 1f, tintR = 0.84f, tintG = 0.89f, tintB = 0.94f)
         }
 
-        // 3. Back-wall props (observation windows blended cleanly, industrial pipes, distant watchtowers!)
+        // 3. Back-wall props (observation windows framed cleanly with steel pilasters & sills!)
         for (p in level.props) {
             if (p.layer != -1) continue
             if (p.x + p.w < cX - 80f || p.x > cX + viewW + 80f) continue
@@ -1440,6 +1564,14 @@ class UnseenGLSurfaceView(
             val tg = if (p.texKey == "wall_lab_window") 0.78f else 1.0f
             val tb = if (p.texKey == "wall_lab_window") 0.83f else 1.0f
             renderer.drawSprite(tm.getPair(p.texKey), p.x, p.y, p.w, p.h, tintR = tr, tintG = tg, tintB = tb)
+            if (p.texKey == "wall_lab_window" && p.x in 1250f..2400f) {
+                // Architectural steel trim concealing tile seams around Observation Chamber glass bays
+                renderer.drawSolidRect(p.x - 4f, p.y - 4f, 10f, p.h + 8f, 0.14f, 0.17f, 0.20f)
+                renderer.drawSolidRect(p.x + p.w - 6f, p.y - 4f, 10f, p.h + 8f, 0.14f, 0.17f, 0.20f)
+                renderer.drawSolidRect(p.x - 6f, p.y + p.h - 4f, p.w + 12f, 9f, 0.18f, 0.21f, 0.25f)
+                renderer.drawSolidRect(p.x - 6f, p.y - 4f, p.w + 12f, 6f, 0.16f, 0.19f, 0.22f)
+                renderer.drawSolidRect(p.x - 6f, p.y + p.h - 4f, p.w + 12f, 1.5f, 0.36f, 0.42f, 0.48f)
+            }
         }
 
         // 4. Solid Architectural Floors / Ceilings / Support Backing (drawn BEFORE detailed doors & shutters!)
@@ -1480,10 +1612,50 @@ class UnseenGLSurfaceView(
         }
 
         // 5. Midground Props (renders cleanly ON TOP of bulkhead backing solids!)
+        val obsConsoleDev = level.devices.firstOrNull { it.id == "dev_obs_console" }
         for (p in level.props) {
             if (p.layer != 0) continue
             if (p.x + p.w < cX - 80f || p.x > cX + viewW + 80f) continue
-            renderer.drawSprite(tm.getPair(p.texKey), p.x, p.y, p.w, p.h)
+            val isObsConsoleProp = p.texKey == "lab_console" && p.x in 1400f..1450f && obsConsoleDev != null
+            if (isObsConsoleProp) {
+                val jx = if (obsConsoleDev.overheating) sin(timeSec * 68f) * 3.2f else 0f
+                val tr = when { obsConsoleDev.exploded -> 0.24f; obsConsoleDev.overheating -> 1.42f; obsConsoleDev.poweredOff -> 0.68f; else -> 1.0f }
+                val tg = when { obsConsoleDev.exploded -> 0.22f; obsConsoleDev.overheating -> 0.58f; obsConsoleDev.poweredOff -> 0.72f; else -> 1.0f }
+                val tb = when { obsConsoleDev.exploded -> 0.22f; obsConsoleDev.overheating -> 0.32f; obsConsoleDev.poweredOff -> 0.80f; else -> 1.0f }
+                renderer.drawSprite(tm.getPair(p.texKey), p.x + jx, p.y, p.w, p.h, tintR = tr, tintG = tg, tintB = tb)
+                if (!obsConsoleDev.exploded) {
+                    val pulse = 0.72f + 0.28f * sin(timeSec * (if (obsConsoleDev.overheating) 28f else if (obsConsoleDev.unlocking) 12f else 3.2f))
+                    val (sr, sg, sb, sm) = when {
+                        obsConsoleDev.overheating -> arrayOf(1.0f, 0.26f, 0.12f, 2.0f * pulse)
+                        obsConsoleDev.unlocking -> arrayOf(0.24f, 0.96f, 0.66f, 1.55f * pulse)
+                        obsConsoleDev.poweredOff -> arrayOf(1.0f, 0.38f, 0.18f, 1.25f * pulse)
+                        else -> arrayOf(0.22f, 0.90f, 1.0f, 1.20f * pulse)
+                    }
+                    // Subtle integrated status strip along the front console deck (never blocks the 3D monitors!)
+                    renderer.drawSolidRect(p.x + 28f + jx, p.y + 72f, 180f, 3.2f, sr, sg, sb, 0.78f, sr * sm, sg * sm, sb * sm)
+                    renderer.drawSolidRect(p.x + 58f + jx, p.y + 52f, 8f, 4.5f, sr, sg, sb, 0.95f, sr * sm * 1.15f, sg * sm * 1.15f, sb * sm * 1.15f)
+                    renderer.drawSolidRect(p.x + 74f + jx, p.y + 52f, 8f, 4.5f, sr, sg, sb, 0.85f, sr * sm, sg * sm, sb * sm)
+                    renderer.drawSolidRect(p.x + 150f + jx, p.y + 52f, 8f, 4.5f, sr, sg, sb, 0.95f, sr * sm * 1.15f, sg * sm * 1.15f, sb * sm * 1.15f)
+                }
+            } else {
+                renderer.drawSprite(tm.getPair(p.texKey), p.x, p.y, p.w, p.h)
+            }
+        }
+
+        // 5b. Remote Alarm Speakers (industrial PA horn mounted high on walls!)
+        for (spk in level.speakers) {
+            if (spk.x < cX - 80f || spk.x > cX + viewW + 80f) continue
+            // Steel mounting bracket & horn housing
+            renderer.drawSolidRect(spk.x - 10f, spk.y - 38f, 20f, 28f, 0.16f, 0.19f, 0.22f)
+            renderer.drawSolidRect(spk.x - 18f, spk.y - 12f, 36f, 16f, 0.22f, 0.26f, 0.30f)
+            renderer.drawSolidRect(spk.x + 14f, spk.y - 18f, 16f, 28f, 0.32f, 0.37f, 0.42f)
+            val active = spk.activeFlash > 0f
+            val blink = if (active) (0.55f + 0.45f * sin(timeSec * 24f)) else (0.45f + 0.55f * sin(timeSec * 2.2f))
+            val sr = if (active) 1.0f else 0.96f
+            val sg = if (active) 0.32f else 0.68f
+            val sb = if (active) 0.14f else 0.24f
+            val mul = if (active) 2.2f * blink else 0.85f * blink
+            renderer.drawSolidRect(spk.x - 6f, spk.y - 24f, 12f, 8f, sr, sg, sb, 1f, sr * mul, sg * mul, sb * mul)
         }
 
         // 6. Ladders
@@ -1755,9 +1927,25 @@ class UnseenGLSurfaceView(
     private fun drawWorldLinkVisuals(c: Canvas, cX: Float, cY: Float, scale: Float) {
         val h = screenH.toFloat()
 
-        // 1. Acoustic Lure Expanding Pulse Rings (amber-cyan sonar waves!)
+        // 1. Acoustic Lure Expanding Pulse Rings (from device OR remote alarm speaker!)
+        for (spk in level.speakers) {
+            if (spk.ringTimer > 0f) {
+                val p = 1f - (spk.ringTimer / 1.65f).coerceIn(0f, 1f)
+                val sx = (spk.x - cX) * scale
+                val sy = (spk.y - cY) * scale
+                for (k in 0..3) {
+                    val kp = (p + k * 0.22f) % 1f
+                    val alpha = ((1f - kp) * 210f).toInt().coerceIn(0, 255)
+                    c.drawCircle(sx, sy, (24f + kp * 390f) * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(alpha, 255, 168, 72)
+                        style = Paint.Style.STROKE
+                        strokeWidth = 3.2f
+                    })
+                }
+            }
+        }
         for (dev in level.devices) {
-            if (dev.lureRingTimer > 0f) {
+            if (dev.lureRingTimer > 0f && dev.lureSpeakerId == null) {
                 val p = 1f - (dev.lureRingTimer / 1.05f).coerceIn(0f, 1f)
                 val sx = (dev.x - cX) * scale
                 val sy = (dev.y - cY) * scale
@@ -1769,6 +1957,29 @@ class UnseenGLSurfaceView(
                         style = Paint.Style.STROKE
                         strokeWidth = 2.6f
                     })
+                }
+            }
+            if (dev.unlocking) {
+                val sx = (dev.x - cX) * scale
+                val sy = (dev.y - 102f - cY) * scale
+                val barW = 126f * scale
+                val barH = 10f * scale
+                c.drawRoundRect(sx - barW * 0.5f, sy, sx + barW * 0.5f, sy + barH, barH * 0.5f, barH * 0.5f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 8, 16, 22) })
+                c.drawRoundRect(sx - barW * 0.5f, sy, sx - barW * 0.5f + barW * dev.unlockProgress.coerceIn(0f, 1f), sy + barH, barH * 0.5f, barH * 0.5f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(245, 72, 238, 168) })
+                c.drawText("UNLOCKING ${(dev.unlockProgress * 100f).toInt()}%", sx, sy - 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(245, 134, 252, 206); textAlign = Paint.Align.CENTER; textSize = h * 0.020f; typeface = stencilType; letterSpacing = 0.14f
+                    setShadowLayer(6f, 0f, 2f, Color.argb(220, 0, 0, 0))
+                })
+                for (did in dev.targetDoorIds) {
+                    level.doors.firstOrNull { it.id == did }?.let { d ->
+                        val dx = (d.x + d.w * 0.5f - cX) * scale
+                        val dy = (d.y + 42f - cY) * scale
+                        val rr = 22f * scale
+                        c.drawArc(RectF(dx - rr, dy - rr, dx + rr, dy + rr), -90f, dev.unlockProgress * 360f, false,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(240, 72, 238, 168); style = Paint.Style.STROKE; strokeWidth = 3.4f; strokeCap = Paint.Cap.ROUND })
+                    }
                 }
             }
             if (dev.overheating) {
@@ -1783,15 +1994,22 @@ class UnseenGLSurfaceView(
             }
         }
 
-        // 2. Subtle diegetic hint tags above nearby electrical outlets & locked doors
+        // 2. Subtle diegetic hint tags above nearby consoles & electrical outlets
         if (controlMode == ControlMode.ALIEN) {
             val tagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(215, 118, 238, 252)
+                color = Color.argb(225, 118, 238, 252)
                 textAlign = Paint.Align.CENTER
                 textSize = h * 0.019f
                 typeface = stencilType
                 letterSpacing = 0.14f
                 setShadowLayer(6f, 0f, 2f, Color.argb(200, 0, 0, 0))
+            }
+            for (dev in level.devices) {
+                if (dev.kind != DeviceKind.OBSERVATION_CONSOLE || dev.exploded) continue
+                if (!dev.isPlayerInRange(player.x, player.y)) continue
+                val sx = (dev.x - cX) * scale
+                val sy = (dev.y - 84f - cY) * scale
+                c.drawText("CONSOLE [USE]", sx, sy, tagP)
             }
             for (o in level.outlets) {
                 if (!o.isNear(player.x, player.y)) continue
@@ -1896,7 +2114,9 @@ class UnseenGLSurfaceView(
                 c.drawLine(sx + half, sy + half, sx + half - arm, sy + half, bp)
                 c.drawLine(sx + half, sy + half, sx + half, sy + half - arm, bp)
                 lblP.color = col
-                c.drawText(t.label, sx, sy - half - 10f, lblP)
+                if ((t as? LinkTarget.Device)?.dev?.unlocking != true) {
+                    c.drawText(t.label, sx, sy - half - 10f, lblP)
+                }
             }
         }
     }
@@ -1971,7 +2191,12 @@ class UnseenGLSurfaceView(
                 textAlign = Paint.Align.CENTER; textSize = unit * 0.024f; letterSpacing = 0.20f; typeface = stencilType
             }
             val subLbl = when (t) {
-                is LinkTarget.Device -> "LINKED: ${t.label}  (< / > CYCLE)"
+                is LinkTarget.Device -> when {
+                    t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && t.dev.unlocking -> "UNLOCKING DOOR ${(t.dev.unlockProgress * 100f).toInt()}% — HOLD CONNECTION"
+                    t.dev.kind == DeviceKind.OBSERVATION_CONSOLE && t.dev.blackoutTimer > 0f -> "OBSERVATION CONSOLE  (BACKUP ${ceil(t.dev.blackoutTimer).toInt()}S)"
+                    t.dev.kind == DeviceKind.OBSERVATION_CONSOLE -> "OBSERVATION CONSOLE"
+                    else -> "LINKED: ${t.label}  (< / > CYCLE)"
+                }
                 is LinkTarget.Robot -> "UNIT: VOLT-MK3  (< / > CYCLE)"
                 is LinkTarget.Outlet -> "OUTLET: ${t.label}  (< / > CYCLE)"
                 null -> "SCANNING..."
@@ -1981,17 +2206,29 @@ class UnseenGLSurfaceView(
             drawCircleActionBtn(c, linkBackCx, linkBackCy, linkBackR, "BACK", pressed = false, active = false, iconType = 1)
             when (t) {
                 is LinkTarget.Device -> {
+                    val isObs = t.dev.kind == DeviceKind.OBSERVATION_CONSOLE
                     if (t.dev.canUnlock) {
-                        drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "UNLOCK", pressed = false, active = true, iconType = 2, activeColor = Color.rgb(66, 232, 148))
+                        val uLbl = if (t.dev.unlocking) "${(t.dev.unlockProgress * 100f).toInt()}%" else "UNLOCK"
+                        drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, uLbl, pressed = t.dev.unlocking, active = true, iconType = 2, activeColor = Color.rgb(66, 232, 148))
                     } else {
                         drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "LURE", pressed = false, active = t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252))
                     }
                     if (t.dev.canUnlock) {
                         drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "LURE", pressed = false, active = t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252))
                     }
-                    val pwrLbl = if (t.dev.poweredOff) "PWR ON" else "SHUT OFF"
-                    drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, pwrLbl, pressed = false, active = t.dev.poweredOff, iconType = 7, activeColor = Color.rgb(122, 198, 220))
-                    drawCircleActionBtn(c, linkAct3Cx, linkAct3Cy, linkAct3R, if (t.dev.overheating) "ARMED!" else "EXPLODE", pressed = false, active = t.dev.canExplode || t.dev.overheating, iconType = 8, activeColor = Color.rgb(252, 96, 52))
+                    val pwrLbl = when {
+                        isObs && t.dev.poweredOff -> "RESTORE"
+                        isObs -> "BLACKOUT"
+                        t.dev.poweredOff -> "PWR ON"
+                        else -> "SHUT OFF"
+                    }
+                    drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, pwrLbl, pressed = false, active = t.dev.poweredOff, iconType = 7, activeColor = if (isObs && t.dev.poweredOff) Color.rgb(252, 134, 62) else Color.rgb(122, 198, 220))
+                    val exLbl = when {
+                        t.dev.overheating -> "ARMED!"
+                        isObs -> "OVERLOAD"
+                        else -> "EXPLODE"
+                    }
+                    drawCircleActionBtn(c, linkAct3Cx, linkAct3Cy, linkAct3R, exLbl, pressed = false, active = t.dev.canExplode || t.dev.overheating, iconType = 8, activeColor = Color.rgb(252, 96, 52))
                 }
                 is LinkTarget.Robot -> {
                     drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "BECOME", pressed = false, active = true, iconType = 9, activeColor = Color.rgb(64, 240, 206))
@@ -2029,8 +2266,16 @@ class UnseenGLSurfaceView(
             drawCircleActionBtn(c, duckCx, duckCy, duckR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1)
             drawCircleActionBtn(c, runCx, runCy, runR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
             drawCircleActionBtn(c, camoCx, camoCy, camoR, if (player.isCamouflaged) "BLENDED" else "BLEND", pressed = camoHeld, active = player.camoAmount > 0.2f, iconType = 4)
-            drawCircleActionBtn(c, linkBtnCx, linkBtnCy, linkBtnR, "LINK", pressed = false, active = false, iconType = 9, activeColor = Color.rgb(92, 226, 252))
-            drawCircleActionBtn(c, useCx, useCy, useR, if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearOutlet, iconType = if (nearOutlet) 10 else 2, activeColor = Color.rgb(96, 228, 255))
+            // Adaptive Camouflage energy arc around BLEND button!
+            if (player.camoEnergy < 0.995f || player.camoAmount > 0.05f) {
+                val rr = camoR + 4.5f
+                val arcCol = if (player.camoEnergy < 0.28f) Color.argb(235, 252, 134, 62) else Color.argb(225, 100, 224, 198)
+                c.drawArc(RectF(camoCx - rr, camoCy - rr, camoCx + rr, camoCy + rr), -90f, player.camoEnergy.coerceIn(0f, 1f) * 360f, false,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = arcCol; style = Paint.Style.STROKE; strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND })
+            }
+            val nearConsole = level.devices.any { it.kind == DeviceKind.OBSERVATION_CONSOLE && !it.exploded && it.isPlayerInRange(player.x, player.y) }
+            drawCircleActionBtn(c, linkBtnCx, linkBtnCy, linkBtnR, "LINK", pressed = false, active = nearConsole, iconType = 9, activeColor = Color.rgb(92, 226, 252))
+            drawCircleActionBtn(c, useCx, useCy, useR, if (nearConsole) "CONSOLE" else if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearOutlet || nearConsole, iconType = if (nearOutlet) 10 else if (nearConsole) 9 else 2, activeColor = Color.rgb(96, 228, 255))
         }
 
         // --- TOP-RIGHT PAUSE ---
@@ -2369,6 +2614,7 @@ class UnseenGLSurfaceView(
         checkpointX = level.startX; checkpointY = level.startY
         saveCheckpoint(checkpointX, checkpointY)
         crouchToggled = false
+        obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
@@ -2382,6 +2628,7 @@ class UnseenGLSurfaceView(
         audio.stopDogSounds()
         level.rebuild()
         crouchToggled = false
+        obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
@@ -2394,6 +2641,7 @@ class UnseenGLSurfaceView(
         audio.stopDogSounds()
         level.rebuild()
         crouchToggled = false
+        obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)

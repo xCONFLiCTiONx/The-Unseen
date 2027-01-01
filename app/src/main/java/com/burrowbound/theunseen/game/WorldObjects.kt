@@ -245,12 +245,22 @@ data class SecurityDoor(
 }
 
 enum class DeviceKind {
+    OBSERVATION_CONSOLE,
     RELAY_BEACON,
     DOOR_LOCK,
     CAMERA,
     DRONE,
     BREAKER
 }
+
+data class AlarmSpeaker(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val soundRadius: Float = 1350f,
+    var ringTimer: Float = 0f,
+    var activeFlash: Float = 0f
+)
 
 data class ControllableDevice(
     val id: String,
@@ -259,19 +269,30 @@ data class ControllableDevice(
     var x: Float,
     var y: Float,
     val targetLightIds: List<String> = emptyList(),
+    val backupLightIds: List<String> = emptyList(),
     val targetCameraIds: List<String> = emptyList(),
+    val backupCameraIds: List<String> = emptyList(),
     val targetDroneIds: List<String> = emptyList(),
     val targetLaserIds: List<String> = emptyList(),
     val targetDoorIds: List<String> = emptyList(),
     val switchId: String? = null,
+    val lureSpeakerId: String? = null,
+    val blackoutDurationSec: Float = 0f,
+    val unlockDurationSec: Float = 0f,
+    val requireProximityToLink: Boolean = false,
+    val interactRadius: Float = 128f,
+    val hideInGlobalLink: Boolean = false,
     val mountedProp: Boolean = false,
     var poweredOff: Boolean = false,
+    var blackoutTimer: Float = 0f,
     var exploded: Boolean = false,
     var overheating: Boolean = false,
     var overheatTimer: Float = 0f,
-    val overheatDuration: Float = 1.25f,
+    val overheatDuration: Float = 1.35f,
     var lureCooldown: Float = 0f,
     var lureRingTimer: Float = 0f,
+    var unlocking: Boolean = false,
+    var unlockProgress: Float = 0f,
     var unlockDone: Boolean = false,
     var smokeCooldown: Float = 0f
 ) {
@@ -279,6 +300,7 @@ data class ControllableDevice(
     val canShutdown: Boolean get() = !exploded && (kind != DeviceKind.DOOR_LOCK || targetLightIds.isNotEmpty() || targetLaserIds.isNotEmpty())
     val canLure: Boolean get() = !exploded && !overheating
     val canExplode: Boolean get() = !exploded && !overheating
+    fun isPlayerInRange(px: Float, py: Float): Boolean = hypot(px - x, (py - 32f) - y) <= interactRadius
 }
 
 data class ElectricalOutlet(

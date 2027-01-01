@@ -37,8 +37,10 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
     var visibility: Float = 0.04f
     var lightExposure: Float = 0f // 0..1 builds up when lingering in bright lights
     var camoAmount: Float = 0f    // 0..1 optical chameleon blend
+    var camoEnergy: Float = 1f    // 0..1 limited camouflage reserve
     val isCamouflaged: Boolean get() = camoAmount >= 0.65f
     private var wasCamoHeld: Boolean = false
+    private var camoDepletedLock: Boolean = false
 
     // Double-tap-to-position movement target!
     var moveTarget: Vec2? = null
@@ -84,6 +86,8 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         isDead = false
         lightExposure = 0f
         camoAmount = 0f
+        camoEnergy = 1f
+        camoDepletedLock = false
         wasCamoHeld = false
         coyoteTimer = 0f
         jumpBufferTimer = 0f
@@ -111,19 +115,31 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             return
         }
 
-        // Chameleon Optical-Blend (must keep button held down; locks movement & stays crouched — never stands up!)
-        val canBlend = onGround && !isClimbing
-        if (input.camoHeld && canBlend) {
+        // Adaptive Camouflage (limited energy reserve; allows slow stealth movement across illuminated zones!)
+        val canBlend = onGround && !isClimbing && !camoDepletedLock && camoEnergy > 0.02f
+        val blendingActive = input.camoHeld && canBlend
+        if (blendingActive) {
             if (!wasCamoHeld) {
                 audio.playSfx("camo_on", 0.65f)
                 cancelAutoMove()
             }
-            camoAmount = min(1f, camoAmount + dt * 3.8f)
+            camoAmount = min(1f, camoAmount + dt * 4.2f)
+            val movingUnderCamo = abs(input.moveX) > 0.12f
+            val drainRate = if (movingUnderCamo) 0.22f else 0.13f
+            camoEnergy = max(0f, camoEnergy - dt * drainRate)
+            if (camoEnergy <= 0.001f) {
+                camoDepletedLock = true
+                camoAmount = min(camoAmount, 0.35f)
+            }
         } else {
             camoAmount = max(0f, camoAmount - dt * 4.5f)
+            val rechargeRate = if (visibility < 0.25f) 0.28f else 0.20f
+            camoEnergy = min(1f, camoEnergy + dt * rechargeRate)
+            if (camoDepletedLock && camoEnergy >= 0.28f) {
+                camoDepletedLock = false
+            }
         }
-        wasCamoHeld = input.camoHeld && canBlend
-        val blendingLock = input.camoHeld && canBlend
+        wasCamoHeld = blendingActive
 
         // Manual directional input cancels double-tap target immediately
         if (abs(input.moveX) > 0.1f || abs(input.moveY) > 0.25f || input.jumpPressed) {
@@ -131,10 +147,10 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         }
 
         // Resolve double-tap-to-position smart input
-        var effMoveX = if (blendingLock) 0f else input.moveX
-        var effMoveY = if (blendingLock) 0f else input.moveY
-        var effCrouch = if (blendingLock) false else input.crouch
-        val target = if (blendingLock) null else moveTarget
+        var effMoveX = input.moveX
+        var effMoveY = if (blendingActive) 0f else input.moveY
+        var effCrouch = if (blendingActive) true else input.crouch
+        val target = if (blendingActive) null else moveTarget
         if (target != null) {
             val dx = target.x - x
             val dy = target.y - (y - 30f)
@@ -207,7 +223,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         }
 
         // Allow crouch toggle during sprint (for sprint-sliding under shutters!) while ceilingBlocked always enforces crouch.
-        isCrouching = if (blendingLock) {
+        isCrouching = if (blendingActive) {
             true
         } else {
             (effCrouch || (effMoveY > 0.65f && nearLadder == null) || ceilingBlocked) && !isClimbing
@@ -216,7 +232,8 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
         if (!isClimbing) {
             val sprintSpeed = 292f + adrenalineBoost * 22f
             val maxSpeed = when {
-                isCamouflaged -> 90f
+                blendingActive -> 92f
+                isCamouflaged -> 92f
                 isCrouching -> if (input.run && abs(vx) > 150f) 172f else 98f // smooth tactical sprint-slide under shutters!
                 input.run -> sprintSpeed
                 else -> 168f
@@ -224,9 +241,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             if (onGround) coyoteTimer = 0.11f else coyoteTimer = max(0f, coyoteTimer - dt)
             if (input.jumpPressed) jumpBufferTimer = 0.12f else jumpBufferTimer = max(0f, jumpBufferTimer - dt)
 
-            if (blendingLock) {
-                vx = 0f
-            } else if (onGround) {
+            if (onGround) {
                 vx = approach(vx, effMoveX * maxSpeed, 1550f * dt)
             } else {
                 if (abs(effMoveX) > 0.1f) {
@@ -240,7 +255,7 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
             }
             if (abs(effMoveX) > 0.1f) facing = if (effMoveX > 0f) 1f else -1f
 
-            if (!blendingLock && jumpBufferTimer > 0f && coyoteTimer > 0f && !ceilingBlocked) {
+            if (!blendingActive && jumpBufferTimer > 0f && coyoteTimer > 0f && !ceilingBlocked) {
                 isCrouching = false
                 vy = -515f
                 onGround = false
@@ -339,7 +354,8 @@ class AlienPlayer(startX: Float, startY: Float, sheetMeta: SpriteSheetMeta) {
 
         // Drive Blender sprite animation clip
         val clip = when {
-            blendingLock -> "crouch_idle"
+            blendingActive && abs(vx) > 12f -> "crawl"
+            blendingActive -> "crouch_idle"
             isClimbing -> "climb"
             !onGround && vy < 0f -> "jump"
             !onGround -> "fall_land"

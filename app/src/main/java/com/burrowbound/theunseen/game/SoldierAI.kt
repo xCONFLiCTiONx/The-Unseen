@@ -18,10 +18,13 @@ class SoldierAI(
     val y: Float,
     initialFacing: Float,
     sheetMeta: SpriteSheetMeta,
-    val isStationary: Boolean = false
+    val isStationary: Boolean = false,
+    val leavesPostForSound: Boolean = false
 ) {
     var facing: Float = initialFacing
     private val postFacing: Float = initialFacing
+    private val postX: Float = x
+    var sightPenaltyFactor: Float = 1.0f // drops during room blackout so guard loses visual advantage!
     var state: SoldierState = if (isStationary) SoldierState.IDLE else SoldierState.PATROL
     var isDead: Boolean = false
     var suspicion: Float = 0f
@@ -30,6 +33,7 @@ class SoldierAI(
     var animTime: Float = 0f
     private var flashSweepAngle: Float = 0f
     private var aimTimer: Float = 0.38f
+    private var returningToPost: Boolean = false
     val animator = SpriteAnimator(sheetMeta)
 
     val flashlight = LightSource(
@@ -81,6 +85,8 @@ class SoldierAI(
         facing = startFacing
         isDead = false
         flashlight.enabled = true
+        sightPenaltyFactor = 1.0f
+        returningToPost = false
         state = if (isStationary) SoldierState.IDLE else SoldierState.PATROL
         suspicion = 0f
         stateTimer = 0f
@@ -97,7 +103,12 @@ class SoldierAI(
             investigateX = ev.x.coerceIn(patrolMinX - 200f, patrolMaxX + 200f)
             suspicion = min(1f, suspicion + ev.intensity * 0.55f)
             facing = if (investigateX >= x) 1f else -1f
-            if (isStationary) {
+            if (isStationary && leavesPostForSound) {
+                returningToPost = false
+                investigateX = ev.x.coerceIn(patrolMinX, patrolMaxX)
+                state = SoldierState.INVESTIGATE
+                stateTimer = 8.5f
+            } else if (isStationary) {
                 state = SoldierState.SUSPICIOUS
                 stateTimer = 4.6f
             } else if (state == SoldierState.IDLE || state == SoldierState.PATROL) {
@@ -143,10 +154,11 @@ class SoldierAI(
         val dy = player.centerY() - eyeY
         val dist = hypot(dx, dy)
         val inFront = (dx * facing) > -24f
-        val tooClose = dist < 85f && abs(dy) < 90f
+        val effRange = 420f * sightPenaltyFactor.coerceIn(0.28f, 1.0f)
+        val tooClose = dist < (85f * sightPenaltyFactor.coerceIn(0.48f, 1.0f)) && abs(dy) < 90f
         var seesPlayer = false
 
-        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && ((dist < 420f && inFront) || tooClose)) {
+        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && ((dist < effRange && inFront) || tooClose)) {
             val hasLOS = Raycast2D.hasLineOfSight(eyeX, eyeY, player.centerX(), player.centerY(), solids)
             if (hasLOS) {
                 val postureMult = when {
@@ -159,14 +171,14 @@ class SoldierAI(
                 // Even in dim corridors, a guard can see an unhidden alien directly in front of them!
                 val proximityVis = when {
                     tooClose -> 1.0f
-                    dist < 180f -> 0.85f
-                    dist < 300f -> 0.50f
+                    dist < 180f * sightPenaltyFactor -> 0.85f
+                    dist < 300f * sightPenaltyFactor -> 0.50f
                     else -> 0.25f
                 }
                 val baseVis = max(player.visibility, proximityVis)
                 val effectiveVis = baseVis * postureMult
-                val distFactor = (1f - dist / 420f).coerceIn(0f, 1f)
-                val detectRate = effectiveVis * (0.75f + 2.4f * distFactor)
+                val distFactor = (1f - dist / effRange).coerceIn(0f, 1f)
+                val detectRate = effectiveVis * (0.75f + 2.4f * distFactor) * sightPenaltyFactor
 
                 if (effectiveVis > 0.12f && detectRate > 0.12f) {
                     seesPlayer = true
@@ -213,11 +225,61 @@ class SoldierAI(
                         if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.5f }
                     }
                 }
-                SoldierState.SUSPICIOUS, SoldierState.SEARCH, SoldierState.INVESTIGATE -> {
+                SoldierState.INVESTIGATE -> {
+                    if (leavesPostForSound) {
+                        val delta = investigateX - x
+                        if (abs(delta) > 26f) {
+                            facing = if (delta > 0f) 1f else -1f
+                            moveSpeed = 108f
+                            val nextX = (x + facing * moveSpeed * dt).coerceIn(patrolMinX, patrolMaxX)
+                            val bodyCheck = Rect2D(nextX - 18f, y - 145f, 36f, 140f, blocksLight = false)
+                            if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                                x = nextX
+                            } else {
+                                state = SoldierState.SEARCH; stateTimer = 5.5f
+                            }
+                        } else {
+                            if (returningToPost) {
+                                returningToPost = false
+                                x = postX
+                                facing = postFacing
+                                state = SoldierState.IDLE
+                            } else {
+                                state = SoldierState.SEARCH
+                                stateTimer = 5.8f
+                            }
+                        }
+                    } else {
+                        stateTimer -= dt
+                        if (stateTimer <= 0f) {
+                            facing = postFacing
+                            state = SoldierState.IDLE
+                        }
+                    }
+                }
+                SoldierState.SEARCH -> {
                     stateTimer -= dt
                     if (stateTimer <= 0f) {
-                        facing = postFacing
-                        state = SoldierState.IDLE
+                        if (leavesPostForSound && abs(x - postX) > 28f) {
+                            returningToPost = true
+                            investigateX = postX
+                            state = SoldierState.INVESTIGATE
+                            stateTimer = 10f
+                        } else {
+                            facing = postFacing
+                            state = SoldierState.IDLE
+                        }
+                    }
+                }
+                SoldierState.SUSPICIOUS -> {
+                    stateTimer -= dt
+                    if (stateTimer <= 0f) {
+                        if (leavesPostForSound) {
+                            state = SoldierState.INVESTIGATE; stateTimer = 8.5f
+                        } else {
+                            facing = postFacing
+                            state = SoldierState.IDLE
+                        }
                     }
                 }
                 else -> {
@@ -299,7 +361,7 @@ class SoldierAI(
                 hypot(player.x - x, player.y - y) < 55f -> "capture"
                 else -> "alert_run"
             }
-            SoldierState.PATROL, SoldierState.INVESTIGATE -> if (isStationary) "idle_scan" else "patrol_walk"
+            SoldierState.PATROL, SoldierState.INVESTIGATE -> if (isStationary && !leavesPostForSound) "idle_scan" else "patrol_walk"
             SoldierState.SUSPICIOUS, SoldierState.SEARCH -> "suspicious"
             SoldierState.IDLE -> "idle_scan"
         }
@@ -327,6 +389,8 @@ class SoldierAI(
         flashlight.x = x + facing * 34f
         flashlight.y = y - 102f
         flashlight.angleRad = flashSweepAngle
+        flashlight.range = 390f * sightPenaltyFactor.coerceIn(0.45f, 1.0f)
+        flashlight.intensity = 1.15f * sightPenaltyFactor.coerceIn(0.55f, 1.0f)
     }
 
     fun render(renderer: Renderer2D, tex: TexturePair) {
@@ -376,7 +440,9 @@ class SecurityCameraAI(
     val maxAngle: Float,
     var enabled: Boolean = true,
     val phaseOffset: Float = 0f,
-    val sweepSpeed: Float = 0.72f
+    val sweepSpeed: Float = 0.72f,
+    val canBeLinked: Boolean = true,
+    val isBackupUnit: Boolean = false
 ) {
     private var phase = phaseOffset
     var detectProgress = 0f
@@ -459,11 +525,17 @@ class SecurityCameraAI(
             detectProgress = max(0f, detectProgress - dt * 0.45f)
         }
 
-        // Shift camera light cone smoothly from surveillance white to warning crimson!
+        // Shift camera light cone smoothly from surveillance white (or backup amber-red!) to warning crimson!
         val warn = detectProgress.coerceIn(0f, 1f)
-        light.r = 0.92f + 0.08f * warn
-        light.g = 0.88f * (1f - warn * 0.80f)
-        light.b = 0.84f * (1f - warn * 0.82f)
+        if (isBackupUnit) {
+            light.r = 1.0f
+            light.g = (0.48f * (1f - warn * 0.70f)).coerceAtLeast(0.14f)
+            light.b = (0.24f * (1f - warn * 0.72f)).coerceAtLeast(0.08f)
+        } else {
+            light.r = 0.92f + 0.08f * warn
+            light.g = 0.88f * (1f - warn * 0.80f)
+            light.b = 0.84f * (1f - warn * 0.82f)
+        }
     }
 
     fun render(renderer: Renderer2D, camTex: TexturePair, timeSec: Float) {

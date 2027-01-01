@@ -15,8 +15,10 @@ class AtmosphereSystem(
     private val worldWidth: Float,
     private val ceilingY: Float,
     private val floorY: Float,
-    private val exteriorStartX: Float = 6350f
+    private val exteriorStartX: Float = 7750f,
+    private val obsShift: Float = 1400f
 ) {
+    private fun sx(x: Float): Float = if (x >= 1150f) x + obsShift else x
     private val rng = Random(4207)
 
     // 1. Reactive Hanging Cables (pendulum physics + subterranean draft)
@@ -185,25 +187,28 @@ class AtmosphereSystem(
     }
 
     private fun populateChapter1() {
-        // --- Hanging Cables across all 5 zones ---
+        // --- Hanging Cables across all rooms (incl. The Observation Chamber) ---
         val cableSpecs = listOf(
             Triple(165f, ceilingY, 130f),
             Triple(340f, ceilingY, 95f),
             Triple(670f, ceilingY, 165f),
             Triple(950f, ceilingY, 115f),
-            Triple(1310f, ceilingY, 145f),
-            Triple(1780f, floorY - 149f, 92f),  // Hanging from high catwalk
-            Triple(2030f, floorY - 149f, 110f),
-            Triple(2490f, ceilingY, 140f),
-            Triple(2820f, floorY - 147f, 88f),
-            Triple(3100f, floorY - 147f, 105f),
-            Triple(3560f, ceilingY, 150f),
-            Triple(4110f, ceilingY, 175f),
-            Triple(4580f, ceilingY, 135f),
-            Triple(4960f, ceilingY, 160f),
-            Triple(5390f, ceilingY, 140f),
-            Triple(5720f, floorY - 152f, 98f),
-            Triple(6080f, ceilingY, 180f)
+            Triple(1380f, ceilingY, 110f),          // Obs Chamber left edge
+            Triple(1885f, ceilingY, 132f),          // Obs Chamber mid edge
+            Triple(2385f, ceilingY, 108f),          // Obs Chamber guard side
+            Triple(sx(1310f), ceilingY, 145f),
+            Triple(sx(1780f), floorY - 149f, 92f),  // Hanging from high catwalk
+            Triple(sx(2030f), floorY - 149f, 110f),
+            Triple(sx(2490f), ceilingY, 140f),
+            Triple(sx(2820f), floorY - 147f, 88f),
+            Triple(sx(3100f), floorY - 147f, 105f),
+            Triple(sx(3560f), ceilingY, 150f),
+            Triple(sx(4110f), ceilingY, 175f),
+            Triple(sx(4580f), ceilingY, 135f),
+            Triple(sx(4960f), ceilingY, 160f),
+            Triple(sx(5390f), ceilingY, 140f),
+            Triple(sx(5720f), floorY - 152f, 98f),
+            Triple(sx(6080f), ceilingY, 180f)
         )
         for ((i, spec) in cableSpecs.withIndex()) {
             cables += HangingCable(
@@ -217,11 +222,13 @@ class AtmosphereSystem(
 
         // --- Water Drip Emitters ---
         val dripXs = listOf(
-            240f to floorY, 560f to floorY, 1260f to floorY, 1510f to floorY,
-            2340f to floorY, 2740f to floorY, 3440f to floorY,
-            4080f to floorY, 4260f to floorY, 4490f to floorY,
-            4680f to floorY, 4790f to floorY,
-            5040f to floorY, 5640f to floorY, 6160f to floorY
+            240f to floorY, 560f to floorY,
+            1335f to floorY, 1825f to floorY, 2265f to floorY,
+            sx(1260f) to floorY, sx(1510f) to floorY,
+            sx(2340f) to floorY, sx(2740f) to floorY, sx(3440f) to floorY,
+            sx(4080f) to floorY, sx(4260f) to floorY, sx(4490f) to floorY,
+            sx(4680f) to floorY, sx(4790f) to floorY,
+            sx(5040f) to floorY, sx(5640f) to floorY, sx(6160f) to floorY
         )
         for ((i, pair) in dripXs.withIndex()) {
             dripEmitters += DripEmitter(
@@ -234,29 +241,28 @@ class AtmosphereSystem(
         }
 
         // --- Pressurized Steam Vents (pipes, turbines, vents) ---
-        steamVents += SteamVent(1265f, ceilingY + 120f, 18f, -24f, cycleSec = 5.4f, burstSec = 1.7f, phase = 0.4f)
-        steamVents += SteamVent(1690f, floorY - 120f, -14f, -36f, cycleSec = 4.6f, burstSec = 1.5f, phase = 1.8f)
-        steamVents += SteamVent(2110f, floorY - 120f, 16f, -34f, cycleSec = 6.0f, burstSec = 1.9f, phase = 3.1f)
-        steamVents += SteamVent(3490f, floorY - 120f, -12f, -38f, cycleSec = 5.0f, burstSec = 1.6f, phase = 0.9f)
-        steamVents += SteamVent(4210f, ceilingY + 140f, 22f, -22f, cycleSec = 4.8f, burstSec = 1.8f, phase = 2.2f)
-        steamVents += SteamVent(5480f, floorY - 120f, 14f, -36f, cycleSec = 5.2f, burstSec = 1.7f, phase = 1.4f)
+        steamVents += SteamVent(1195f, ceilingY + 135f, 18f, -20f, cycleSec = 5.8f, burstSec = 1.4f, phase = 0.6f)
+        steamVents += SteamVent(sx(1265f), ceilingY + 120f, 18f, -24f, cycleSec = 5.4f, burstSec = 1.7f, phase = 0.4f)
+        steamVents += SteamVent(sx(1690f), floorY - 120f, -14f, -36f, cycleSec = 4.6f, burstSec = 1.5f, phase = 1.8f)
+        steamVents += SteamVent(sx(2110f), floorY - 120f, 16f, -34f, cycleSec = 6.0f, burstSec = 1.9f, phase = 3.1f)
+        steamVents += SteamVent(sx(3490f), floorY - 120f, -12f, -38f, cycleSec = 5.0f, burstSec = 1.6f, phase = 0.9f)
+        steamVents += SteamVent(sx(4210f), ceilingY + 140f, 22f, -22f, cycleSec = 4.8f, burstSec = 1.8f, phase = 2.2f)
+        steamVents += SteamVent(sx(5480f), floorY - 120f, 14f, -36f, cycleSec = 5.2f, burstSec = 1.7f, phase = 1.4f)
 
         // --- Electrical Spark Showers ---
-        sparkEmitters += SparkEmitter(1008f, floorY - 54f, periodSec = 2.9f, phase = 0.2f)  // Jammed bulkhead
-        sparkEmitters += SparkEmitter(225f, floorY - 140f, periodSec = 4.7f, phase = 1.5f)  // Shattered pod
-        sparkEmitters += SparkEmitter(3024f, floorY - 210f, periodSec = 5.5f, phase = 2.8f) // Electrical breaker
-        sparkEmitters += SparkEmitter(5100f, floorY - 135f, periodSec = 4.1f, phase = 0.9f) // Broken pod 2
+        sparkEmitters += SparkEmitter(1008f, floorY - 54f, periodSec = 2.9f, phase = 0.2f)      // Jammed bulkhead
+        sparkEmitters += SparkEmitter(225f, floorY - 140f, periodSec = 4.7f, phase = 1.5f)      // Shattered pod
+        sparkEmitters += SparkEmitter(sx(3024f), floorY - 210f, periodSec = 5.5f, phase = 2.8f) // Electrical breaker
+        sparkEmitters += SparkEmitter(sx(5100f), floorY - 135f, periodSec = 4.1f, phase = 0.9f) // Broken pod 2
 
         // --- Organic Bioluminescent Spores ---
-        // Around broken containment pod 1 (subtle pale-teal)
         repeat(14) { i ->
             val hx = 140f + rng.nextFloat() * 220f
             val hy = floorY - 30f - rng.nextFloat() * 220f
             spores += BioSpore(hx, hy, hx, hy, 8f + rng.nextFloat() * 10f, i * 0.7f, 6f + rng.nextFloat() * 6f, 0.36f, 0.85f, 0.78f)
         }
-        // Around bio_growth & broken pod in Zone 4/5 (eerie bioluminescent mint-teal)
         repeat(28) { i ->
-            val hx = 4860f + rng.nextFloat() * 360f
+            val hx = sx(4860f) + rng.nextFloat() * 360f
             val hy = floorY - 20f - rng.nextFloat() * 260f
             spores += BioSpore(hx, hy, hx, hy, 7f + rng.nextFloat() * 12f, i * 0.55f, 7f + rng.nextFloat() * 8f, 0.28f, 0.92f, 0.72f)
         }
@@ -275,18 +281,20 @@ class AtmosphereSystem(
         }
 
         // --- Blinking Console & Machinery Status LEDs ---
-        consoleLeds += ConsoleLed(1235f, floorY - 78f, 0.18f, 0.88f, 0.52f, 1.8f, 0.0f)
-        consoleLeds += ConsoleLed(1248f, floorY - 78f, 0.95f, 0.32f, 0.20f, 3.4f, 1.1f)
-        consoleLeds += ConsoleLed(1310f, floorY - 82f, 0.22f, 0.75f, 0.95f, 0.9f, 2.3f)
-        consoleLeds += ConsoleLed(1640f, floorY - 108f, 0.95f, 0.65f, 0.18f, 2.1f, 0.7f)
-        consoleLeds += ConsoleLed(2060f, floorY - 108f, 0.95f, 0.65f, 0.18f, 2.4f, 1.9f)
-        consoleLeds += ConsoleLed(3440f, floorY - 108f, 0.95f, 0.28f, 0.22f, 3.2f, 0.4f)
-        consoleLeds += ConsoleLed(5420f, floorY - 108f, 0.95f, 0.62f, 0.18f, 2.0f, 1.3f)
+        consoleLeds += ConsoleLed(1476f, floorY - 82f, 0.18f, 0.88f, 0.94f, 1.5f, 0.2f)
+        consoleLeds += ConsoleLed(1494f, floorY - 82f, 0.95f, 0.58f, 0.16f, 2.8f, 0.9f)
+        consoleLeds += ConsoleLed(1572f, floorY - 86f, 0.20f, 0.92f, 0.58f, 1.1f, 1.7f)
+        consoleLeds += ConsoleLed(sx(1235f), floorY - 78f, 0.18f, 0.88f, 0.52f, 1.8f, 0.0f)
+        consoleLeds += ConsoleLed(sx(1248f), floorY - 78f, 0.95f, 0.32f, 0.20f, 3.4f, 1.1f)
+        consoleLeds += ConsoleLed(sx(1310f), floorY - 82f, 0.22f, 0.75f, 0.95f, 0.9f, 2.3f)
+        consoleLeds += ConsoleLed(sx(1640f), floorY - 108f, 0.95f, 0.65f, 0.18f, 2.1f, 0.7f)
+        consoleLeds += ConsoleLed(sx(2060f), floorY - 108f, 0.95f, 0.65f, 0.18f, 2.4f, 1.9f)
+        consoleLeds += ConsoleLed(sx(3440f), floorY - 108f, 0.95f, 0.28f, 0.22f, 3.2f, 0.4f)
+        consoleLeds += ConsoleLed(sx(5420f), floorY - 108f, 0.95f, 0.62f, 0.18f, 2.0f, 1.3f)
 
         // --- Low-Lying Drifting Ground Mist ---
-        // Facility-wide subtle floor haze
-        repeat(24) { i ->
-            val mx = (i / 24f) * worldWidth
+        repeat(26) { i ->
+            val mx = (i / 26f) * worldWidth
             mistWisps += MistWisp(
                 x = mx,
                 y = floorY - 14f - (i % 3) * 14f,
@@ -298,30 +306,28 @@ class AtmosphereSystem(
                 minX = -200f, maxX = worldWidth + 200f
             )
         }
-        // Light coolant mist drifting along the dry Sub-Level Conduit (x = 4000..4860)
         repeat(10) { i ->
             mistWisps += MistWisp(
-                x = 4020f + i * 88f,
+                x = sx(4020f) + i * 88f,
                 y = floorY - 16f - (i % 2) * 16f,
                 w = 220f + (i % 3) * 65f,
                 h = 68f,
                 vx = 12f + (i % 3) * 5f,
                 alpha = 0.075f,
                 r = 0.56f, g = 0.72f, b = 0.78f,
-                minX = 3960f, maxX = 4920f
+                minX = sx(3960f), maxX = sx(4920f)
             )
         }
-        // Dramatic cold exterior mist pouring into the Sector Exit (x = 5900..6400)
         repeat(8) { i ->
             mistWisps += MistWisp(
-                x = 5920f + i * 65f,
+                x = sx(5920f) + i * 65f,
                 y = floorY - 35f - (i % 3) * 45f,
                 w = 260f,
                 h = 110f,
                 vx = -16f - (i % 3) * 4f,
                 alpha = 0.095f,
                 r = 0.72f, g = 0.82f, b = 0.90f,
-                minX = 5820f, maxX = 6480f
+                minX = sx(5820f), maxX = sx(6480f)
             )
         }
 
