@@ -18,7 +18,8 @@ class Chapter1Containment(
     private val soldierMeta: SpriteSheetMeta,
     private val dogMeta: SpriteSheetMeta,
     private val droneMeta: SpriteSheetMeta,
-    private val heavyMeta: SpriteSheetMeta
+    private val heavyMeta: SpriteSheetMeta,
+    private val voltMeta: SpriteSheetMeta
 ) {
     val worldWidth = 12400f
     val floorY = 540f
@@ -35,15 +36,18 @@ class Chapter1Containment(
     val hidingZones = mutableListOf<HidingZone>()
     val checkpoints = mutableListOf<Checkpoint>()
     val soldiers = mutableListOf<SoldierAI>()
+    val voltRobots = mutableListOf<VoltRobotAI>()
     val dogs = mutableListOf<K9DogAI>()
     val drones = mutableListOf<SearchDroneAI>()
     val heavies = mutableListOf<HeavyEnforcerAI>()
     val cameras = mutableListOf<SecurityCameraAI>()
     val lasers = mutableListOf<LaserBeam>()
+    val devices = mutableListOf<ControllableDevice>()
+    val outlets = mutableListOf<ElectricalOutlet>()
     val props = mutableListOf<PropVisual>()
     val stencils = mutableListOf<WallStencil>()
 
-    val startX = 210f
+    val startX = 200f
     val startY = floorY
 
     init {
@@ -53,8 +57,8 @@ class Chapter1Containment(
     fun rebuild() {
         staticSolids.clear(); lights.clear(); switches.clear(); doors.clear()
         crates.clear(); ladders.clear(); hidingZones.clear()
-        checkpoints.clear(); soldiers.clear(); dogs.clear(); drones.clear(); heavies.clear()
-        cameras.clear(); lasers.clear(); props.clear(); stencils.clear()
+        checkpoints.clear(); soldiers.clear(); voltRobots.clear(); dogs.clear(); drones.clear(); heavies.clear()
+        cameras.clear(); lasers.clear(); devices.clear(); outlets.clear(); props.clear(); stencils.clear()
 
         // Continuous solid main floor (dry throughout — zero swimming!)
         staticSolids += Rect2D(-120f, floorY, worldWidth + 120f, 200f, blocksLight = true)
@@ -66,27 +70,61 @@ class Chapter1Containment(
 
         // =====================================================================
         // ZONE 1: SHATTERED CONTAINMENT CHAMBER (0 .. 1150)
+        // Stationary guards ONLY here + first Volt Robot + Devices + Outlets + Locked Exit!
         // =====================================================================
         stencils += WallStencil("AREA 1051", "CONTAINMENT BAY 01", 120f, 178f)
         stencils += WallStencil("CAUTION", "BIO-SPECIMEN BREACH", 650f, 210f, isWarning = true)
+        stencils += WallStencil("LOCKED", "LINK RELAY TO OPEN", 1015f, 286f, isWarning = true)
 
         props += PropVisual("wall_lab_window", 420f, ceilingY + 10f, 320f, 300f, layer = -1)
         props += PropVisual("containment_pod_broken", 145f, floorY - 242f, 182f, 242f, layer = 0)
-        props += PropVisual("containment_pod_intact", 360f, floorY - 242f, 182f, 242f, layer = 0)
-        props += PropVisual("hazmat_rack", 610f, floorY - 190f, 152f, 190f, layer = 0)
+        props += PropVisual("containment_pod_intact", 340f, floorY - 242f, 182f, 242f, layer = 0)
+        props += PropVisual("hazmat_rack", 565f, floorY - 190f, 152f, 190f, layer = 0)
+        hidingZones += HidingZone("hide_z1_hazmat", Rect2D(568f, floorY - 64f, 92f, 64f, blocksLight = false))
         props += PropVisual("ceiling_fixture", 190f, ceilingY, 140f, 52f, layer = 0)
         props += PropVisual("fg_girder", 780f, ceilingY - 20f, 110f, 620f, layer = 1)
 
-        // Fair cycling Laser Gate 1
-        lasers += LaserBeam("las_1a", 875f, ceilingY + 6f, 875f, floorY, cyclePeriodSec = 4.2f, onDurationSec = 1.6f, phaseOffsetSec = 0.0f)
+        // Electrical Outlets in Zone 1 (warp past guards/laser OR past locked exit door!)
+        outlets += ElectricalOutlet("outlet_z1_a", "OUTLET 1A", "Z1", 542f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z1_b", "OUTLET 1B", "Z1", 1056f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z1_c", "OUTLET 1C", "Z1", 1152f, floorY - 76f, floorY)
+
+        // Controllable relay beacon in Zone 1 (LURE enemies, OVERHEAT/EXPLODE, or SHUT DOWN laser/light!)
+        devices += ControllableDevice(
+            id = "dev_z1_beacon", label = "RELAY 01", kind = DeviceKind.RELAY_BEACON,
+            x = 758f, y = floorY - 118f,
+            targetLightIds = listOf("l_em1"),
+            targetLaserIds = listOf("las_1a"),
+            mountedProp = true
+        )
+
+        // Stationary Guards (ONLY in the beginning room!)
+        soldiers += SoldierAI("soldier_z1_1", 695f, 695f, 695f, floorY, 1f, soldierMeta, isStationary = true)
+        soldiers += SoldierAI("soldier_z1_2", 930f, 930f, 930f, floorY, -1f, soldierMeta, isStationary = true)
+
+        // First patrolling Volt Robot (electrocutes & possessable right in Zone 1!)
+        voltRobots += VoltRobotAI("volt_z1_1", 730f, 888f, 825f, floorY, -1f, voltMeta)
+
+        // Fair cycling Laser Gate 1 (can also be shut down via RELAY 01!)
+        lasers += LaserBeam("las_1a", 968f, ceilingY + 6f, 968f, floorY, cyclePeriodSec = 4.2f, onDurationSec = 1.6f, phaseOffsetSec = 0.0f)
 
         // Jammed half-open blast bulkhead (crouch/crawl under! gap = 52px)
-        staticSolids += Rect2D(990f, ceilingY, 36f, floorY - ceilingY - 52f, blocksLight = true)
+        staticSolids += Rect2D(1004f, ceilingY, 34f, floorY - ceilingY - 52f, blocksLight = true)
 
-        lights += LightSource("l_c1", 255f, ceilingY + 42f, (Math.PI * 0.5).toFloat(), 0.72f, 480f, 1.02f, LightType.CEILING_CONE, flickerPhase = 0.5f, flickerRate = 9.0f, r = 0.78f, g = 0.92f, b = 0.98f, canDetectPlayer = false, swayAmp = 0.055f, swaySpeed = 1.05f)
-        lights += LightSource("l_pod_intact", 450f, floorY - 190f, (Math.PI * 0.5).toFloat(), 1.25f, 290f, 0.78f, LightType.EMERGENCY_PULSE, flickerPhase = 0.3f, r = 0.22f, g = 0.88f, b = 0.82f, canDetectPlayer = false)
-        lights += LightSource("l_em1", 720f, ceilingY + 20f, (Math.PI * 0.5).toFloat(), 0.90f, 380f, 0.68f, LightType.EMERGENCY_PULSE, flickerPhase = 1.2f, r = 0.96f, g = 0.42f, b = 0.26f)
-        lights += LightSource("l_sp1", 1008f, floorY - 54f, (Math.PI * 0.5).toFloat(), 1.35f, 220f, 1.0f, LightType.SPARK_BURST, flickerPhase = 2.1f, r = 1.0f, g = 0.76f, b = 0.38f, canDetectPlayer = false)
+        // Locked Zone 1 Exit Bulkhead Door (must unlock via LOCK 01 or warp via Outlet 1A/1B -> 1C!)
+        doors += SecurityDoor("door_z1_exit", 1100f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(1094f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
+        devices += ControllableDevice(
+            id = "dev_z1_door_lock", label = "LOCK 01", kind = DeviceKind.DOOR_LOCK,
+            x = 1072f, y = floorY - 122f,
+            targetDoorIds = listOf("door_z1_exit"),
+            mountedProp = true
+        )
+
+        lights += LightSource("l_c1", 255f, ceilingY + 42f, (Math.PI * 0.5).toFloat(), 0.72f, 480f, 1.04f, LightType.CEILING_CONE, flickerPhase = 0.5f, flickerRate = 9.0f, r = 0.78f, g = 0.92f, b = 0.98f, canDetectPlayer = false, swayAmp = 0.055f, swaySpeed = 1.05f)
+        lights += LightSource("l_pod_intact", 430f, floorY - 190f, (Math.PI * 0.5).toFloat(), 1.25f, 290f, 0.80f, LightType.EMERGENCY_PULSE, flickerPhase = 0.3f, r = 0.22f, g = 0.88f, b = 0.82f, canDetectPlayer = false)
+        lights += LightSource("l_em1", 760f, ceilingY + 20f, (Math.PI * 0.5).toFloat(), 0.90f, 390f, 0.72f, LightType.EMERGENCY_PULSE, flickerPhase = 1.2f, r = 0.96f, g = 0.42f, b = 0.26f, canDetectPlayer = false)
+        lights += LightSource("l_sp1", 1020f, floorY - 54f, (Math.PI * 0.5).toFloat(), 1.35f, 220f, 1.0f, LightType.SPARK_BURST, flickerPhase = 2.1f, r = 1.0f, g = 0.76f, b = 0.38f, canDetectPlayer = false)
 
         // =====================================================================
         // ZONE 2: DARK LABORATORY, FIRST SOLDIER & SEARCH DRONE (1150 .. 2450)
@@ -119,13 +157,31 @@ class Chapter1Containment(
         lights += LightSource("l_lab1", 1530f, ceilingY + 42f, (Math.PI * 0.5).toFloat(), 0.58f, 460f, 0.88f, LightType.CEILING_CONE, flickerPhase = 2.0f, flickerRate = 4.0f, r = 0.78f, g = 0.90f, b = 0.96f, swayAmp = 0.05f, swaySpeed = 0.92f)
         lights += LightSource("l_lab2", 2130f, ceilingY + 42f, (Math.PI * 0.5).toFloat(), 0.56f, 440f, 0.68f, LightType.CEILING_CONE, r = 0.95f, g = 0.72f, b = 0.44f, canDetectPlayer = false)
 
-        soldiers += SoldierAI("soldier_1", 1320f, 2240f, 2060f, floorY, -1f, soldierMeta)
+        voltRobots += VoltRobotAI("volt_z2_1", 1320f, 1800f, 1600f, floorY, -1f, voltMeta)
+        voltRobots += VoltRobotAI("volt_z2_2", 1860f, 2240f, 2060f, floorY, -1f, voltMeta)
         // First aerial Watcher Search Drone sweeping above the lab floor!
         drones += SearchDroneAI("drone_lab_1", 1500f, 2120f, 1740f, 225f, 1f, droneMeta, phaseOffset = 0.4f)
 
+        outlets += ElectricalOutlet("outlet_z2_a", "OUTLET 2A", "Z2", 1455f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z2_b", "OUTLET 2B", "Z2", 2265f, floorY - 76f, floorY)
+        devices += ControllableDevice(
+            id = "dev_z2_relay", label = "RELAY 02", kind = DeviceKind.RELAY_BEACON,
+            x = 1835f, y = floorY - 122f,
+            targetLightIds = listOf("l_lab1"),
+            mountedProp = true
+        )
+
         props += PropVisual("vent_duct", 2290f, floorY - 54f, 140f, 54f, layer = 0)
         staticSolids += Rect2D(2290f, ceilingY, 140f, floorY - ceilingY - 52f, blocksLight = true)
-        checkpoints += Checkpoint("cp_1", 2460f, floorY)
+        doors += SecurityDoor("door_z2_exit", 2490f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(2484f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
+        devices += ControllableDevice(
+            id = "dev_z2_door_lock", label = "LOCK 02", kind = DeviceKind.DOOR_LOCK,
+            x = 2458f, y = floorY - 126f,
+            targetDoorIds = listOf("door_z2_exit"),
+            mountedProp = true
+        )
+        checkpoints += Checkpoint("cp_1", 2545f, floorY)
 
         // =====================================================================
         // ZONE 3: SECURITY WING — BLACKOUT PUZZLE & HEAVY ENFORCER (2450 .. 3850)
@@ -145,6 +201,18 @@ class Chapter1Containment(
             targetLaserIds = listOf("las_sec_1", "las_sec_2"),
             targetDoorId = "door_sec_1"
         )
+        devices += ControllableDevice(
+            id = "dev_z3_breaker", label = "BREAKER 03", kind = DeviceKind.BREAKER,
+            x = 3024f, y = floorY - 208f,
+            targetLightIds = listOf("l_sec_flood"),
+            targetCameraIds = listOf("cam_sec_1"),
+            targetLaserIds = listOf("las_sec_1", "las_sec_2"),
+            targetDoorIds = listOf("door_sec_1"),
+            switchId = "sw_blackout",
+            mountedProp = false
+        )
+        outlets += ElectricalOutlet("outlet_z3_a", "OUTLET 3A", "Z3", 2685f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z3_b", "OUTLET 3B", "Z3", 3685f, floorY - 76f, floorY)
 
         crates += PushableCrate("crate_1", 2750f, floorY - 56f)
         cameras += SecurityCameraAI("cam_sec_1", 3192f, ceilingY + 34f, 1.05f, 2.25f, phaseOffset = 1.4f, sweepSpeed = 0.78f)
@@ -161,10 +229,12 @@ class Chapter1Containment(
         props += PropVisual("floor_grating", 3320f, floorY - 155f, 340f, 24f, layer = 0)
         ladders += ClimbableLadder(3345f, floorY - 155f, floorY)
 
-        soldiers += SoldierAI("soldier_2", 2860f, 3420f, 3160f, floorY, -1f, soldierMeta)
+        voltRobots += VoltRobotAI("volt_z3_1", 2860f, 3400f, 3160f, floorY, -1f, voltMeta)
         // First towering Heavy Containment Enforcer guarding the Sector 3 exit!
         heavies += HeavyEnforcerAI("heavy_sec_1", 3420f, 3760f, 3620f, floorY, -1f, heavyMeta)
 
+        doors += SecurityDoor("door_sec_1", 3792f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(3786f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
         checkpoints += Checkpoint("cp_2", 3860f, floorY)
 
         // =====================================================================
@@ -181,8 +251,26 @@ class Chapter1Containment(
         hidingZones += HidingZone("hide_conduit_1", Rect2D(4295f, floorY - 68f, 250f, 68f, blocksLight = false))
         crates += PushableCrate("crate_conduit_1", 4045f, floorY - 56f)
 
-        soldiers += SoldierAI("soldier_3", 4180f, 4660f, 4520f, floorY - 196f, -1f, soldierMeta)
+        voltRobots += VoltRobotAI("volt_z4_1", 4180f, 4660f, 4520f, floorY - 196f, -1f, voltMeta)
+        voltRobots += VoltRobotAI("volt_z4_2", 4120f, 4760f, 4340f, floorY, 1f, voltMeta)
         lights += LightSource("l_conduit_1", 4420f, ceilingY + 30f, (Math.PI * 0.5).toFloat(), 0.65f, 540f, 0.85f, LightType.CEILING_CONE, flickerPhase = 0.9f, flickerRate = 5.0f, r = 0.64f, g = 0.90f, b = 0.96f, swayAmp = 0.075f, swaySpeed = 0.82f)
+
+        outlets += ElectricalOutlet("outlet_z4_a", "OUTLET 4A", "Z4", 4085f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z4_b", "OUTLET 4B", "Z4", 4955f, floorY - 76f, floorY)
+        devices += ControllableDevice(
+            id = "dev_z4_relay", label = "RELAY 04", kind = DeviceKind.RELAY_BEACON,
+            x = 4420f, y = floorY - 262f,
+            targetLightIds = listOf("l_conduit_1"),
+            mountedProp = true
+        )
+        doors += SecurityDoor("door_z4_exit", 4835f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(4829f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
+        devices += ControllableDevice(
+            id = "dev_z4_door_lock", label = "LOCK 04", kind = DeviceKind.DOOR_LOCK,
+            x = 4798f, y = floorY - 126f,
+            targetDoorIds = listOf("door_z4_exit"),
+            mountedProp = true
+        )
 
         props += PropVisual("bio_growth", 4885f, floorY - 220f, 224f, 220f, layer = 0)
         props += PropVisual("containment_pod_broken", 5020f, floorY - 242f, 182f, 242f, layer = 0)
@@ -221,8 +309,20 @@ class Chapter1Containment(
         props += PropVisual("floor_grating", 5540f, floorY - 170f, 460f, 26f, layer = 0)
         ladders += ClimbableLadder(5565f, floorY - 170f, floorY)
 
-        soldiers += SoldierAI("soldier_4", 5440f, 6040f, 5880f, floorY, -1f, soldierMeta)
+        voltRobots += VoltRobotAI("volt_z5_1", 5440f, 6040f, 5880f, floorY, -1f, voltMeta)
         heavies += HeavyEnforcerAI("heavy_airlock", 5600f, 5940f, 5740f, floorY - 170f, 1f, heavyMeta)
+
+        outlets += ElectricalOutlet("outlet_z5_a", "OUTLET 5A", "Z5", 5455f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z5_b", "OUTLET 5B", "Z5", 6175f, floorY - 76f, floorY)
+        devices += ControllableDevice(
+            id = "dev_z5_door_lock", label = "AIRLOCK", kind = DeviceKind.DOOR_LOCK,
+            x = 6222f, y = floorY - 126f,
+            targetDoorIds = listOf("door_z5_exit"),
+            targetLaserIds = listOf("las_exit_1"),
+            mountedProp = true
+        )
+        doors += SecurityDoor("door_z5_exit", 6260f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(6254f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
 
         lights += LightSource("l_em_exit", 5760f, ceilingY + 20f, (Math.PI * 0.5).toFloat(), 0.95f, 400f, 0.78f, LightType.EMERGENCY_PULSE, flickerPhase = 0.2f, r = 0.98f, g = 0.36f, b = 0.24f)
         lights += LightSource("l_exit_moon", exteriorStartX - 60f, ceilingY + 10f, (Math.PI * 0.56).toFloat(), 0.62f, 580f, 1.25f, LightType.CEILING_CONE, r = 0.74f, g = 0.88f, b = 0.98f, canDetectPlayer = false)
@@ -260,13 +360,21 @@ class Chapter1Containment(
             chaseStopDoorId = "door_chase_1"
         ).apply { maxChaseSpeed = 275f; minChaseSpeed = 148f }
 
-        // Starts WIDE OPEN — slams shut cleanly behind your heels as you pass x=7995!
+        // LOCKED blast gate — unlock via GATE 6A relay OR warp straight past hounds using OUTLET 6A -> 6B!
         doors += SecurityDoor(
             id = "door_chase_1",
             x = 7940f, y = floorY - 178f, w = 36f, h = 178f,
-            isOpen = true, openProgress = 1.0f,
+            isOpen = false, openProgress = 0f, locked = true,
             slamCloseOnPassX = 7995f, closeSpeed = 8.2f
         )
+        devices += ControllableDevice(
+            id = "dev_chase_gate_1", label = "GATE 6A", kind = DeviceKind.DOOR_LOCK,
+            x = 7886f, y = floorY - 126f,
+            targetDoorIds = listOf("door_chase_1"),
+            mountedProp = true
+        )
+        outlets += ElectricalOutlet("outlet_z6_a", "OUTLET 6A", "Z6A", 7785f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z6_b", "OUTLET 6B", "Z6A", 8020f, floorY - 76f, floorY)
         staticSolids += Rect2D(7930f, 180f, 56f, floorY - 178f - 180f, blocksLight = true)
         props += PropVisual("bulkhead_door", 7930f, 180f, 56f, floorY - 178f - 180f, layer = 0)
 
@@ -301,9 +409,17 @@ class Chapter1Containment(
         doors += SecurityDoor(
             id = "door_chase_final",
             x = 9540f, y = floorY - 180f, w = 36f, h = 180f,
-            isOpen = true, openProgress = 1.0f,
+            isOpen = false, openProgress = 0f, locked = true,
             slamCloseOnPassX = 9600f, closeSpeed = 8.8f
         )
+        devices += ControllableDevice(
+            id = "dev_chase_gate_2", label = "GATE 6B", kind = DeviceKind.DOOR_LOCK,
+            x = 9486f, y = floorY - 126f,
+            targetDoorIds = listOf("door_chase_final"),
+            mountedProp = true
+        )
+        outlets += ElectricalOutlet("outlet_z6_c", "OUTLET 6C", "Z6B", 9385f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z6_d", "OUTLET 6D", "Z6B", 9620f, floorY - 76f, floorY)
         staticSolids += Rect2D(9530f, 170f, 56f, floorY - 180f - 170f, blocksLight = true)
         props += PropVisual("bulkhead_door", 9530f, 170f, 56f, floorY - 180f - 170f, layer = 0)
 
@@ -332,12 +448,47 @@ class Chapter1Containment(
 
         cameras += SecurityCameraAI("cam_ext_tower2", 10460f, 75f, 1.10f, 2.20f, phaseOffset = 1.8f, sweepSpeed = 0.65f)
         drones += SearchDroneAI("drone_forest", 10720f, 11580f, 11100f, 210f, 1f, droneMeta, phaseOffset = 2.1f)
-        soldiers += SoldierAI("soldier_ext_3", 9980f, 10860f, 10620f, floorY, -1f, soldierMeta)
+        voltRobots += VoltRobotAI("volt_z7_1", 9980f, 10840f, 10580f, floorY, -1f, voltMeta)
+        voltRobots += VoltRobotAI("volt_z7_2", 10920f, 11520f, 11180f, floorY, 1f, voltMeta)
         heavies += HeavyEnforcerAI("heavy_ext_final", 11220f, 11820f, 11580f, floorY, -1f, heavyMeta)
+
+        outlets += ElectricalOutlet("outlet_z7_a", "OUTLET 7A", "Z7", 9770f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z7_b", "OUTLET 7B", "Z7", 11420f, floorY - 76f, floorY)
+
+        doors += SecurityDoor("door_z7_exit", 11960f, floorY - 168f, 36f, 168f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(11954f, 120f, 48f, floorY - 168f - 120f, blocksLight = true)
+        devices += ControllableDevice(
+            id = "dev_z7_door_lock", label = "EXIT GATE", kind = DeviceKind.DOOR_LOCK,
+            x = 11916f, y = floorY - 126f,
+            targetDoorIds = listOf("door_z7_exit"),
+            mountedProp = true
+        )
 
         // Foreground framing pine trees spaced cleanly BETWEEN action beats!
         for (tx in listOf(6380f, 7205f, 8045f, 9020f, 9720f, 10820f, 11880f)) {
             props += PropVisual("ext_fg_tree", tx, -50f, 220f, 690f, layer = 1)
+        }
+
+        // Auto-register every Security Camera and Search Drone as controllable devices!
+        for (c in cameras) {
+            devices += ControllableDevice(
+                id = "dev_${c.id}",
+                label = "CAM ${c.id.takeLast(1).uppercase()}",
+                kind = DeviceKind.CAMERA,
+                x = c.x, y = c.y,
+                targetCameraIds = listOf(c.id),
+                mountedProp = false
+            )
+        }
+        for (dr in drones) {
+            devices += ControllableDevice(
+                id = "dev_${dr.id}",
+                label = "DRONE",
+                kind = DeviceKind.DRONE,
+                x = dr.x, y = dr.y,
+                targetDroneIds = listOf(dr.id),
+                mountedProp = false
+            )
         }
     }
 
@@ -351,9 +502,10 @@ class Chapter1Containment(
     }
 
     fun allLights(): List<LightSource> {
-        val list = ArrayList<LightSource>(lights.size + soldiers.size + cameras.size + drones.size + heavies.size + dogs.size)
+        val list = ArrayList<LightSource>(lights.size + soldiers.size + voltRobots.size + cameras.size + drones.size + heavies.size + dogs.size)
         list.addAll(lights)
         for (s in soldiers) list.add(s.flashlight)
+        for (vr in voltRobots) list.add(vr.headlamp)
         for (c in cameras) list.add(c.light)
         for (dr in drones) list.add(dr.light)
         for (h in heavies) list.add(h.floodlight)

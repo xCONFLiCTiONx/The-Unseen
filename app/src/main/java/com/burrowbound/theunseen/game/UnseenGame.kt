@@ -16,6 +16,42 @@ enum class ScreenMode {
     MAIN_MENU, PLAYING, PAUSED, SETTINGS, CHAPTER_COMPLETE
 }
 
+enum class ControlMode {
+    ALIEN,
+    DEVICE_LINK,
+    ROBOT_POSSESS,
+    OUTLET_WARP
+}
+
+private sealed class LinkTarget {
+    abstract val x: Float
+    abstract val y: Float
+    abstract val label: String
+    data class Device(val dev: ControllableDevice) : LinkTarget() {
+        override val x get() = dev.x
+        override val y get() = dev.y
+        override val label get() = dev.label
+    }
+    data class Robot(val robot: VoltRobotAI) : LinkTarget() {
+        override val x get() = robot.x
+        override val y get() = robot.centerY()
+        override val label get() = "VOLT-MK3"
+    }
+    data class Outlet(val outlet: ElectricalOutlet) : LinkTarget() {
+        override val x get() = outlet.x
+        override val y get() = outlet.y
+        override val label get() = outlet.label
+    }
+}
+
+private data class ExplosionFX(
+    val x: Float,
+    val y: Float,
+    var age: Float = 0f,
+    val maxAge: Float = 0.65f,
+    val radius: Float = 210f
+)
+
 class UnseenGLSurfaceView(
     context: Context,
     private val debugStartX: Float = -1f,
@@ -28,6 +64,7 @@ class UnseenGLSurfaceView(
     private lateinit var renderer: Renderer2D
     private lateinit var level: Chapter1Containment
     private lateinit var player: AlienPlayer
+    private lateinit var dummySafePlayer: AlienPlayer
     private lateinit var atmosphere: AtmosphereSystem
 
     private lateinit var alienTex: TexturePair
@@ -35,6 +72,28 @@ class UnseenGLSurfaceView(
     private lateinit var dogTex: TexturePair
     private lateinit var droneTex: TexturePair
     private lateinit var heavyTex: TexturePair
+    private lateinit var voltTex: TexturePair
+
+    private var controlMode = ControlMode.ALIEN
+    private var linkTargets = mutableListOf<LinkTarget>()
+    private var linkIdx = 0
+    private var linkMix = 0f
+    private var linkCycleCooldown = 0f
+    private var linkAutoReleaseTimer = 0f
+    private var possessedRobot: VoltRobotAI? = null
+    private var warpFromOutlet: ElectricalOutlet? = null
+    private var warpToOutlet: ElectricalOutlet? = null
+    private var warpTimer = 0f
+    private val warpDuration = 0.72f
+    private val explosions = mutableListOf<ExplosionFX>()
+    private var linkCyclePrevDir = 0
+    private var linkBtnCx = 0f; private var linkBtnCy = 0f; private var linkBtnR = 46f
+    private var linkAct1Cx = 0f; private var linkAct1Cy = 0f; private var linkAct1R = 52f // LURE / RUN
+    private var linkAct2Cx = 0f; private var linkAct2Cy = 0f; private var linkAct2R = 52f // SHUT OFF / BLOW UP
+    private var linkAct3Cx = 0f; private var linkAct3Cy = 0f; private var linkAct3R = 56f // EXPLODE / ZAP
+    private var linkAct4Cx = 0f; private var linkAct4Cy = 0f; private var linkAct4R = 62f // UNLOCK / BECOME / WARP
+    private var linkBackCx = 0f; private var linkBackCy = 0f; private var linkBackR = 48f
+    private val linkRange = 980f
 
     private var screenW = 1920
     private var screenH = 1080
@@ -160,18 +219,21 @@ class UnseenGLSurfaceView(
         dogTex = tm.loadPair("dog", "sprites/dog_albedo.png", "sprites/dog_normal.png", "sprites/dog_emissive.png")
         droneTex = tm.loadPair("drone", "sprites/drone_albedo.png", "sprites/drone_normal.png", "sprites/drone_emissive.png")
         heavyTex = tm.loadPair("heavy", "sprites/heavy_albedo.png", "sprites/heavy_normal.png", "sprites/heavy_emissive.png")
+        voltTex = tm.loadPair("volt_robot", "sprites/volt_robot_albedo.png", "sprites/volt_robot_normal.png", "sprites/volt_robot_emissive.png")
 
         val alienMeta = tm.loadSheetMeta("alien", "sprites/alien_sheet.json")
         val soldierMeta = tm.loadSheetMeta("soldier", "sprites/soldier_sheet.json")
         val dogMeta = tm.loadSheetMeta("dog", "sprites/dog_sheet.json")
         val droneMeta = tm.loadSheetMeta("drone", "sprites/drone_sheet.json")
         val heavyMeta = tm.loadSheetMeta("heavy", "sprites/heavy_sheet.json")
+        val voltMeta = tm.loadSheetMeta("volt_robot", "sprites/volt_robot_sheet.json")
 
         val envPairs = listOf(
             "wall_concrete" to true, "wall_lab_window" to false, "wall_pipes" to false,
             "floor_grating" to true, "containment_pod_broken" to false, "containment_pod_intact" to false,
             "machinery_turbine" to false, "lab_console" to false, "hazmat_rack" to false,
             "crate_steel" to false, "bulkhead_door" to false, "electrical_breaker" to false,
+            "electrical_outlet" to false, "relay_terminal" to false,
             "ceiling_fixture" to false, "security_camera" to false, "vent_duct" to true,
             "bio_growth" to false, "kennel_cage" to false,
             "ext_boulder_cover" to false, "ext_bush_cover" to false,
@@ -188,8 +250,9 @@ class UnseenGLSurfaceView(
         tm.loadPair("ext_watchtower", "env/ext_watchtower_albedo.png", null)
         tm.loadPair("ext_fg_tree", "env/ext_fg_tree_albedo.png", null)
 
-        level = Chapter1Containment(soldierMeta, dogMeta, droneMeta, heavyMeta)
+        level = Chapter1Containment(soldierMeta, dogMeta, droneMeta, heavyMeta, voltMeta)
         player = AlienPlayer(level.startX, level.startY, alienMeta)
+        dummySafePlayer = AlienPlayer(-99999f, -99999f, alienMeta).apply { isHidden = true; isDead = true }
         atmosphere = AtmosphereSystem(level.worldWidth, level.ceilingY, level.floorY, level.exteriorStartX)
         audio.startStems()
 
@@ -256,9 +319,36 @@ class UnseenGLSurfaceView(
         // 2. Real-Time Shadow-Cast Normal-Mapped Lighting + Volumetric Haze Pass
         renderer.renderLightsAndVolumetrics(lights, solids, cX, viewW, timeSec)
         atmosphere.renderVolumetricAtmosphere(renderer, cX, viewW, timeSec)
-        if (player.camoAmount > 0.02f || tracerShots.isNotEmpty()) {
+        if (player.camoAmount > 0.02f || tracerShots.isNotEmpty() || explosions.isNotEmpty() || controlMode == ControlMode.OUTLET_WARP || controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) {
             renderer.beginVolumetricParticles()
-            if (player.camoAmount > 0.02f) player.renderCamoAura(renderer, timeSec)
+            if (player.camoAmount > 0.02f && controlMode != ControlMode.OUTLET_WARP) player.renderCamoAura(renderer, timeSec)
+            for (ex in explosions) {
+                val p = (ex.age / ex.maxAge).coerceIn(0f, 1f)
+                val fade = (1f - p) * (1f - p)
+                val r = ex.radius * (0.28f + p * 0.95f)
+                renderer.drawSoftGlow(ex.x, ex.y, r * 2.2f, r * 2.2f, 1.0f, 0.56f, 0.16f, 0.85f * fade)
+                renderer.drawSoftGlow(ex.x, ex.y, r * 1.1f, r * 1.1f, 1.0f, 0.92f, 0.65f, 0.95f * fade)
+            }
+            if (controlMode == ControlMode.OUTLET_WARP && warpFromOutlet != null && warpToOutlet != null) {
+                val f = (warpTimer / warpDuration).coerceIn(0f, 1f)
+                val bx = warpFromOutlet!!.x + (warpToOutlet!!.x - warpFromOutlet!!.x) * f
+                val by = warpFromOutlet!!.y + (warpToOutlet!!.y - warpFromOutlet!!.y) * f
+                renderer.drawSoftGlow(bx, by, 140f, 140f, 0.22f, 0.90f, 1.0f, 0.90f)
+                renderer.drawSoftGlow(bx, by, 68f, 68f, 0.86f, 0.98f, 1.0f, 1.0f)
+                for (k in 1..4) {
+                    val tf = max(0f, f - k * 0.055f)
+                    val tx = warpFromOutlet!!.x + (warpToOutlet!!.x - warpFromOutlet!!.x) * tf
+                    val ty = warpFromOutlet!!.y + (warpToOutlet!!.y - warpFromOutlet!!.y) * tf
+                    renderer.drawSoftGlow(tx, ty, 82f - k * 12f, 44f - k * 6f, 0.18f, 0.86f, 1.0f, 0.55f - k * 0.1f)
+                }
+            }
+            if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) {
+                val pulse = 0.72f + 0.28f * sin(timeSec * 5.2f)
+                renderer.drawSoftGlow(player.centerX(), player.y - 46f, 92f, 92f, 0.16f, 0.84f, 0.98f, 0.34f * pulse)
+                currentLinkFocusPoint()?.let { (tx, ty) ->
+                    renderer.drawSoftGlow(tx, ty, 128f, 128f, 0.18f, 0.88f, 1.0f, 0.26f * pulse)
+                }
+            }
             for (shot in tracerShots) {
                 val fade = (1f - shot.age / shot.maxAge).coerceIn(0f, 1f)
                 renderer.drawSoftGlow(shot.x1, shot.y1, 95f * fade, 95f * fade, shot.r, shot.g, shot.b, 0.88f * fade)
@@ -287,7 +377,8 @@ class UnseenGLSurfaceView(
             0f, strobeLevel, uiBitmap,
             ambientR = ambR, ambientG = ambG, ambientB = ambB,
             lightning = if (outBlend > 0.05f) atmosphere.lightningLevel * outBlend else 0f,
-            closeCall = closeCallFlash
+            closeCall = closeCallFlash,
+            linkMix = linkMix
         )
     }
 
@@ -346,8 +437,25 @@ class UnseenGLSurfaceView(
             val sh = shotIt.next(); sh.age += dt
             if (sh.age >= sh.maxAge) shotIt.remove()
         }
+        val exIt = explosions.iterator()
+        while (exIt.hasNext()) {
+            val ex = exIt.next(); ex.age += dt
+            if (ex.age >= ex.maxAge) exIt.remove()
+        }
+        linkCycleCooldown = max(0f, linkCycleCooldown - dt)
+        if (linkAutoReleaseTimer > 0f) {
+            linkAutoReleaseTimer -= dt
+            if (linkAutoReleaseTimer <= 0f && controlMode == ControlMode.DEVICE_LINK) {
+                exitLinkMode()
+            }
+        }
+        val linkTargetMix = if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) 1f else 0f
+        linkMix += (linkTargetMix - linkMix) * min(1f, dt * 6.5f)
 
         if (player.isCaptured || player.isDead) {
+            controlMode = ControlMode.ALIEN
+            possessedRobot?.startReboot()
+            possessedRobot = null
             deathFade = min(1f, deathFade + dt * 1.15f)
             audio.updateDynamicMix(dt, 0f, 0f)
             if (deathFade >= 1f) restartAtCheckpoint()
@@ -357,10 +465,53 @@ class UnseenGLSurfaceView(
         updateInput()
         val solids = level.allSolids()
         val allLights = level.allLights()
+        val emittedSounds = mutableListOf<SoundEvent>()
+
+        // Sync controllable devices linked to moving cameras/drones & tick lure/overheat states!
+        for (dev in level.devices) {
+            if (dev.kind == DeviceKind.CAMERA && dev.targetCameraIds.isNotEmpty()) {
+                level.cameras.firstOrNull { it.id == dev.targetCameraIds[0] }?.let { dev.x = it.x; dev.y = it.y }
+            }
+            if (dev.kind == DeviceKind.DRONE && dev.targetDroneIds.isNotEmpty()) {
+                level.drones.firstOrNull { it.id == dev.targetDroneIds[0] }?.let { dev.x = it.x; dev.y = it.y }
+            }
+            if (dev.lureCooldown > 0f) dev.lureCooldown = max(0f, dev.lureCooldown - dt)
+            if (dev.lureRingTimer > 0f) dev.lureRingTimer = max(0f, dev.lureRingTimer - dt)
+            if (dev.overheating) {
+                dev.overheatTimer += dt
+                if ((dev.overheatTimer * 16f).toInt() != ((dev.overheatTimer - dt) * 16f).toInt()) {
+                    atmosphere.emitImpactSparks(dev.x, dev.y, count = 4)
+                }
+                if (dev.overheatTimer >= dev.overheatDuration) {
+                    detonateDevice(dev, emittedSounds)
+                }
+            } else if (dev.exploded) {
+                dev.smokeCooldown -= dt
+                if (dev.smokeCooldown <= 0f) {
+                    dev.smokeCooldown = 0.9f
+                    atmosphere.emitImpactSparks(dev.x, dev.y, count = 3)
+                }
+            }
+        }
+        // Tick electrical outlet flashes & overheating Volt Robots
+        for (o in level.outlets) {
+            if (o.flashTimer > 0f) o.flashTimer = max(0f, o.flashTimer - dt)
+        }
+        for (vr in level.voltRobots) {
+            if (vr.overheating) {
+                vr.overheatTimer += dt
+                if ((vr.overheatTimer * 16f).toInt() != ((vr.overheatTimer - dt) * 16f).toInt()) {
+                    atmosphere.emitImpactSparks(vr.x, vr.y - 68f, count = 5)
+                }
+                if (vr.overheatTimer >= vr.overheatDuration) {
+                    detonateRobot(vr, emittedSounds)
+                }
+            }
+        }
 
         // Animate hydraulic doors + trigger close-call SLAM gates behind the player!
         for (d in level.doors) {
-            if (!d.hasSlammed && d.slamCloseOnPassX > -9000f && player.x >= d.slamCloseOnPassX) {
+            if (!d.hasSlammed && d.slamCloseOnPassX > -9000f && !d.locked && player.x >= d.slamCloseOnPassX) {
                 d.hasSlammed = true
                 d.isOpen = false
                 audio.playSfx("door_slam", 1.0f)
@@ -370,27 +521,127 @@ class UnseenGLSurfaceView(
                 atmosphere.emitImpactSparks(d.x + d.w * 0.5f, d.y + d.h - 4f, count = 24)
                 showToast("GATE SEALED!")
             }
-            val target = if (d.isOpen) 1f else 0f
+            val target = if (d.isOpen && !d.locked) 1f else 0f
             d.openProgress += (target - d.openProgress) * min(1f, dt * d.closeSpeed)
         }
 
-        val emittedSounds = mutableListOf<SoundEvent>()
-        player.update(
-            dt, input, solids, level.crates, level.ladders,
-            level.hidingZones, level.switches, audio,
-            emitSound = { emittedSounds += it },
-            onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
-        )
-
-        if (input.interactPressed) {
-            for (sw in level.switches) {
-                if (sw.interactRect.contains(player.centerX(), player.centerY())) {
-                    triggerSwitch(sw, emittedSounds)
+        // --- CONTROL MODE: OUTLET WARP (intangible plasma travel between outlets!) ---
+        if (controlMode == ControlMode.OUTLET_WARP) {
+            warpTimer += dt
+            val from = warpFromOutlet
+            val to = warpToOutlet
+            if (from != null && to != null) {
+                val f = (warpTimer / warpDuration).coerceIn(0f, 1f)
+                val bx = from.x + (to.x - from.x) * f
+                val by = from.y + (to.y - from.y) * f
+                val targetCamX = (bx - viewW * 0.5f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                val targetCamY = (by - viewH * 0.56f).coerceIn(55f, 195f)
+                camX += (targetCamX - camX) * min(1f, dt * 12f)
+                camY += (targetCamY - camY) * min(1f, dt * 10f)
+                if (warpTimer >= warpDuration) {
+                    player.x = to.x
+                    player.y = to.floorY
+                    player.vx = 0f
+                    player.vy = 0f
+                    player.onGround = true
+                    player.isCrouching = true
+                    player.camoAmount = 0.72f
+                    player.lightExposure = 0f
+                    player.cancelAutoMove()
+                    to.flashTimer = 0.65f
+                    atmosphere.emitImpactSparks(to.x, to.y, count = 16)
+                    audio.playSfx("electric_arc", 0.75f, 0f, 1.32f)
+                    shakeAmt = max(shakeAmt, 5.5f)
+                    controlMode = ControlMode.ALIEN
+                    warpFromOutlet = null
+                    warpToOutlet = null
+                }
+            } else {
+                controlMode = ControlMode.ALIEN
+            }
+            input.jumpPressed = false
+            input.interactPressed = false
+        }
+        // --- CONTROL MODE: DEVICE LINK (Alien frozen in concentration!) ---
+        else if (controlMode == ControlMode.DEVICE_LINK) {
+            val freezeInput = PlayerInput(moveX = 0f, moveY = 0f, crouch = true, run = false, jumpPressed = false, interactPressed = false, camoHeld = false)
+            player.update(
+                dt, freezeInput, solids, level.crates, level.ladders,
+                level.hidingZones, level.switches, audio,
+                emitSound = { emittedSounds += it },
+                onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
+            )
+            // Cycle reachable targets left/right using thumbpad or A/D!
+            val cycDir = when {
+                input.moveX > 0.55f -> 1
+                input.moveX < -0.55f -> -1
+                else -> 0
+            }
+            if (cycDir != 0 && (cycDir != linkCyclePrevDir || linkCycleCooldown <= 0f)) {
+                refreshLinkTargets()
+                if (linkTargets.isNotEmpty()) {
+                    linkIdx = (linkIdx + cycDir + linkTargets.size) % linkTargets.size
+                    audio.playSfx("switch_throw", 0.32f, cycDir * 0.4f, 1.55f)
+                }
+                linkCycleCooldown = 0.32f
+            }
+            linkCyclePrevDir = cycDir
+            if (input.interactPressed) {
+                triggerLinkPrimaryAction(emittedSounds)
+            }
+            input.jumpPressed = false
+            input.interactPressed = false
+        }
+        // --- CONTROL MODE: ROBOT POSSESS (Alien frozen in concentration; player drives Volt Robot!) ---
+        else if (controlMode == ControlMode.ROBOT_POSSESS) {
+            val freezeInput = PlayerInput(moveX = 0f, moveY = 0f, crouch = true, run = false, jumpPressed = false, interactPressed = false, camoHeld = false)
+            player.update(
+                dt, freezeInput, solids, level.crates, level.ladders,
+                level.hidingZones, level.switches, audio,
+                emitSound = { emittedSounds += it },
+                onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
+            )
+            val vr = possessedRobot
+            if (vr == null || vr.isDead) {
+                ejectFromRobot(destroyed = vr?.isDead == true)
+            } else {
+                vr.updatePossessed(dt, input.moveX, input.run, solids, audio)
+                if (input.interactPressed || input.jumpPressed) {
+                    performPossessedRobotZap(vr, solids, emittedSounds)
                 }
             }
+            input.jumpPressed = false
+            input.interactPressed = false
         }
-        input.jumpPressed = false
-        input.interactPressed = false
+        // --- CONTROL MODE: NORMAL ALIEN ---
+        else {
+            player.update(
+                dt, input, solids, level.crates, level.ladders,
+                level.hidingZones, level.switches, audio,
+                emitSound = { emittedSounds += it },
+                onAutoInteract = { sw -> triggerSwitch(sw, emittedSounds) }
+            )
+
+            if (input.interactPressed) {
+                val nearOutlet = level.outlets.firstOrNull { it.isNear(player.x, player.y) }
+                if (nearOutlet != null) {
+                    val dest = nextOutletInCircuit(nearOutlet)
+                    if (dest != null) {
+                        beginOutletWarp(nearOutlet, dest)
+                    } else {
+                        showToast("NO LINKED OUTLET")
+                    }
+                } else {
+                    for (sw in level.switches) {
+                        if (sw.interactRect.contains(player.centerX(), player.centerY())) {
+                            triggerSwitch(sw, emittedSounds)
+                        }
+                    }
+                }
+            }
+            input.jumpPressed = false
+            input.interactPressed = false
+        }
 
         val solidsWithCrates = solids + level.crates.map { it.rect() }
         player.visibility = LightSampler.sampleIllumination(
@@ -400,7 +651,9 @@ class UnseenGLSurfaceView(
         val detectLight = LightSampler.sampleDetectionIllumination(
             player.centerX(), player.centerY(), allLights, solidsWithCrates, timeSec
         )
-        if (!player.isHidden && !player.isCamouflaged && detectLight > 0.36f) {
+        // While warping or controlling a robot/device in concentration, skip ambient floodlight death!
+        val alienVulnerable = (controlMode == ControlMode.ALIEN)
+        if (alienVulnerable && !player.isHidden && !player.isCamouflaged && detectLight > 0.36f) {
             val postureRate = if (player.isCrouching) 0.72f else 1.0f
             val rate = (0.26f + detectLight * 0.38f) * postureRate
             player.lightExposure = min(1f, player.lightExposure + dt * rate)
@@ -412,6 +665,7 @@ class UnseenGLSurfaceView(
                 audio.playSfx("capture_death", 0.90f)
                 audio.triggerDramaticSilence(0.90f)
                 for (s in level.soldiers) s.alertFromRadio(player.x)
+                for (vr in level.voltRobots) vr.alertFromRadio(player.x)
                 for (dg in level.dogs) dg.alertFromBackup(player.x)
                 showToast("DETECTED IN LIGHT")
             }
@@ -419,7 +673,7 @@ class UnseenGLSurfaceView(
             player.lightExposure = max(0f, player.lightExposure - dt * 0.60f)
         }
 
-        if (!player.isDead && !player.isCaptured) {
+        if (alienVulnerable && !player.isDead && !player.isCaptured) {
             val pCol = player.collider()
             for (las in level.lasers) {
                 if (!las.isActive(timeSec)) continue
@@ -439,10 +693,16 @@ class UnseenGLSurfaceView(
         // Security Cameras
         var maxCamDetect = 0f
         for (c in level.cameras) {
-            c.update(dt, player, solidsWithCrates, audio) { alertX ->
-                for (s in level.soldiers) s.alertFromRadio(alertX)
-                for (h in level.heavies) h.alertFromRadio(alertX)
-                showToast("CAMERA ALERT")
+            if (alienVulnerable) {
+                c.update(dt, player, solidsWithCrates, audio) { alertX ->
+                    for (s in level.soldiers) s.alertFromRadio(alertX)
+                    for (vr in level.voltRobots) vr.alertFromRadio(alertX)
+                    for (h in level.heavies) h.alertFromRadio(alertX)
+                    showToast("CAMERA ALERT")
+                }
+            } else {
+                // While linked or piloting robot, cameras still sweep cleanly without killing alien!
+                c.light.enabled = c.enabled && !c.destroyed
             }
             maxCamDetect = max(maxCamDetect, c.detectProgress)
         }
@@ -450,22 +710,28 @@ class UnseenGLSurfaceView(
         // Search Drones
         var maxDroneDetect = 0f
         for (dr in level.drones) {
-            dr.update(
-                dt, player, solidsWithCrates, audio,
-                onAlertBackup = { ax ->
-                    for (s in level.soldiers) if (abs(s.x - dr.x) < 900f) s.alertFromRadio(ax)
-                    for (h in level.heavies) if (abs(h.x - dr.x) < 900f) h.alertFromRadio(ax)
-                },
-                onZapPlayer = { mx, my, tx, ty ->
-                    tracerShots += TracerShot(mx, my, tx, ty, r = 0.36f, g = 0.88f, b = 1.0f, maxAge = 0.34f)
-                    player.isDead = true
-                    shakeAmt = 13f
-                    audio.playSfx("electric_arc", 1.0f)
-                    audio.playSfx("capture_death", 0.85f)
-                    audio.triggerDramaticSilence(0.90f)
-                    showToast("STUNNED BY DRONE")
-                }
-            )
+            if (alienVulnerable) {
+                dr.update(
+                    dt, player, solidsWithCrates, audio,
+                    onAlertBackup = { ax ->
+                        for (s in level.soldiers) if (abs(s.x - dr.x) < 900f) s.alertFromRadio(ax)
+                        for (vr in level.voltRobots) if (abs(vr.x - dr.x) < 900f) vr.alertFromRadio(ax)
+                        for (h in level.heavies) if (abs(h.x - dr.x) < 900f) h.alertFromRadio(ax)
+                    },
+                    onZapPlayer = { mx, my, tx, ty ->
+                        tracerShots += TracerShot(mx, my, tx, ty, r = 0.36f, g = 0.88f, b = 1.0f, maxAge = 0.34f)
+                        player.isDead = true
+                        shakeAmt = 13f
+                        audio.playSfx("electric_arc", 1.0f)
+                        audio.playSfx("capture_death", 0.85f)
+                        audio.triggerDramaticSilence(0.90f)
+                        showToast("STUNNED BY DRONE")
+                    }
+                )
+            } else {
+                dr.light.enabled = dr.enabled && !dr.destroyed
+                dr.animator.update(dt)
+            }
             maxDroneDetect = max(maxDroneDetect, dr.detectProgress)
         }
 
@@ -487,13 +753,15 @@ class UnseenGLSurfaceView(
                     showToast("RUN!!")
                 },
                 onMaulPlayer = {
-                    player.isDead = true
-                    shakeAmt = 15f
-                    audio.playDogSnarl(1.0f, 0f)
-                    audio.playDogBark(1.0f, 0f, fierce = true)
-                    audio.playSfx("capture_death", 0.95f)
-                    audio.triggerDramaticSilence(0.85f)
-                    showToast("CAUGHT BY K9")
+                    if (alienVulnerable) {
+                        player.isDead = true
+                        shakeAmt = 15f
+                        audio.playDogSnarl(1.0f, 0f)
+                        audio.playDogBark(1.0f, 0f, fierce = true)
+                        audio.playSfx("capture_death", 0.95f)
+                        audio.triggerDramaticSilence(0.85f)
+                        showToast("CAUGHT BY K9")
+                    }
                 },
                 onCloseCall = { cx, cy -> triggerCloseCall(cx, cy) },
                 onDoorSlamImpact = { ix, iy ->
@@ -506,75 +774,137 @@ class UnseenGLSurfaceView(
                     atmosphere.emitImpactSparks(ix, iy, count = 10)
                 }
             )
-            val d = hypot(dg.x - player.x, dg.y - player.y)
-            if (dg.state == DogState.CHASE || dg.state == DogState.LEAP_LUNGE) {
-                anyDogChasing = true
-                maxPursuit = 1f
-                if (d < 560f) maxProximity = max(maxProximity, ((1f - d / 560f).coerceIn(0f, 1f)).pow(1.1f))
-            } else if (dg.state == DogState.KENNEL_WAIT && d < 360f) {
-                maxTension = max(maxTension, 0.45f)
+            if (!dg.isDead) {
+                val d = hypot(dg.x - player.x, dg.y - player.y)
+                if (dg.state == DogState.CHASE || dg.state == DogState.LEAP_LUNGE) {
+                    anyDogChasing = true
+                    maxPursuit = 1f
+                    if (d < 560f) maxProximity = max(maxProximity, ((1f - d / 560f).coerceIn(0f, 1f)).pow(1.1f))
+                } else if (dg.state == DogState.KENNEL_WAIT && d < 360f) {
+                    maxTension = max(maxTension, 0.45f)
+                }
             }
         }
         player.adrenalineBoost = if (anyDogChasing) min(1f, player.adrenalineBoost + dt * 4f) else max(0f, player.adrenalineBoost - dt * 1.5f)
 
-        // Soldiers
+        // Stationary Guards (Zone 1 ONLY!)
         for (s in level.soldiers) {
             for (ev in emittedSounds) s.hearSound(ev)
-            s.update(
-                dt, player, solids, audio,
-                onRadioBackup = { tx ->
-                    for (other in level.soldiers) {
-                        if (other.id != s.id && abs(other.x - s.x) < 1200f) other.alertFromRadio(tx)
+            if (alienVulnerable) {
+                s.update(
+                    dt, player, solids, audio,
+                    onRadioBackup = { tx ->
+                        for (other in level.soldiers) {
+                            if (other.id != s.id && abs(other.x - s.x) < 1200f) other.alertFromRadio(tx)
+                        }
+                        for (vr in level.voltRobots) if (abs(vr.x - s.x) < 1200f) vr.alertFromRadio(tx)
+                        for (h in level.heavies) if (abs(h.x - s.x) < 1200f) h.alertFromRadio(tx)
+                    },
+                    onCapturePlayer = {
+                        player.isCaptured = true
+                        shakeAmt = 10f
+                        audio.playSfx("capture_death", 0.95f)
+                        audio.triggerDramaticSilence(0.90f)
+                    },
+                    onShootPlayer = { mx, my, tx, ty ->
+                        tracerShots += TracerShot(mx, my, tx, ty)
+                        player.isDead = true
+                        shakeAmt = 14f
+                        audio.playSfx("gunshot", 1.0f)
+                        audio.playSfx("capture_death", 0.85f)
+                        audio.triggerDramaticSilence(0.90f)
+                        showToast("SHOT BY GUARD")
                     }
-                    for (h in level.heavies) if (abs(h.x - s.x) < 1200f) h.alertFromRadio(tx)
-                },
-                onCapturePlayer = {
-                    player.isCaptured = true
-                    shakeAmt = 10f
-                    audio.playSfx("capture_death", 0.95f)
-                    audio.triggerDramaticSilence(0.90f)
-                },
-                onShootPlayer = { mx, my, tx, ty ->
-                    tracerShots += TracerShot(mx, my, tx, ty)
-                    player.isDead = true
-                    shakeAmt = 14f
-                    audio.playSfx("gunshot", 1.0f)
-                    audio.playSfx("capture_death", 0.85f)
-                    audio.triggerDramaticSilence(0.90f)
-                    showToast("SHOT BY GUARD")
+                )
+            } else {
+                // Guards keep standing watch and visibly pivot their lights toward lure pings!
+                s.update(dt, dummySafePlayer, solids, audio, {}, {}, { _, _, _, _ -> })
+            }
+            if (!s.isDead) {
+                val d = hypot(s.x - player.x, s.y - player.y)
+                if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.35f))
+                if (d < 520f) maxTension = max(maxTension, (1f - d / 520f) * 0.7f + s.suspicion * 0.6f)
+                if (s.state == SoldierState.ALERT) maxPursuit = 1f
+            }
+        }
+
+        // Volt Robots (patrolling back & forth, electrocute alien, possessable!)
+        for (vr in level.voltRobots) {
+            if (vr.isPossessed) continue
+            for (ev in emittedSounds) vr.hearSound(ev)
+            if (alienVulnerable) {
+                vr.updateAI(
+                    dt, player, solids, audio,
+                    onRadioBackup = { tx ->
+                        for (other in level.voltRobots) {
+                            if (other.id != vr.id && abs(other.x - vr.x) < 1000f) other.alertFromRadio(tx)
+                        }
+                        for (h in level.heavies) if (abs(h.x - vr.x) < 1000f) h.alertFromRadio(tx)
+                    },
+                    onZapPlayer = { mx, my, tx, ty ->
+                        tracerShots += TracerShot(mx, my, tx, ty, r = 0.28f, g = 0.90f, b = 1.0f, maxAge = 0.36f)
+                        player.isDead = true
+                        shakeAmt = 15f
+                        audio.playSfx("electric_arc", 1.0f)
+                        audio.playSfx("capture_death", 0.88f)
+                        audio.triggerDramaticSilence(0.90f)
+                        showToast("ELECTROCUTED BY ROBOT")
+                    }
+                )
+            } else {
+                // While player is concentrating on a device or driving another robot, keep non-possessed
+                // robots patrolling & responding to LURE pings cleanly (never killing the alien body!).
+                if (!vr.isDead) {
+                    if (vr.state == SoldierState.ALERT) vr.state = SoldierState.PATROL
+                    vr.updateAI(dt, dummySafePlayer, solids, audio, {}, { _, _, _, _ -> })
                 }
-            )
-            val d = hypot(s.x - player.x, s.y - player.y)
-            if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.35f))
-            if (d < 520f) maxTension = max(maxTension, (1f - d / 520f) * 0.7f + s.suspicion * 0.6f)
-            if (s.state == SoldierState.ALERT) maxPursuit = 1f
+            }
+            if (!vr.isDead) {
+                val d = hypot(vr.x - player.x, vr.y - player.y)
+                if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.30f))
+                if (d < 520f) maxTension = max(maxTension, (1f - d / 520f) * 0.65f + vr.suspicion * 0.6f)
+                if (vr.state == SoldierState.ALERT) maxPursuit = 1f
+            }
         }
 
         // Heavy Containment Enforcers
         for (h in level.heavies) {
             for (ev in emittedSounds) h.hearSound(ev)
-            h.update(
-                dt, player, solids, audio,
-                onHeavyStep = { gain -> shakeAmt = max(shakeAmt, gain * 4.2f) },
-                onArcFire = { mx, my, tx, ty ->
-                    tracerShots += TracerShot(mx, my, tx, ty, r = 0.42f, g = 0.90f, b = 1.0f, maxAge = 0.36f)
-                    player.isDead = true
-                    shakeAmt = 16f
-                    audio.playSfx("electric_arc", 1.0f)
-                    audio.playSfx("capture_death", 0.90f)
-                    audio.triggerDramaticSilence(0.90f)
-                    showToast("ARC-SHOCKED")
-                },
-                onCapture = {
-                    player.isCaptured = true
-                    shakeAmt = 12f
-                    audio.playSfx("capture_death", 0.95f)
-                    audio.triggerDramaticSilence(0.90f)
-                }
-            )
-            val d = hypot(h.x - player.x, h.y - player.y)
-            if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.2f))
-            if (h.state == SoldierState.ALERT) maxPursuit = 1f
+            if (alienVulnerable) {
+                h.update(
+                    dt, player, solids, audio,
+                    onHeavyStep = { gain -> shakeAmt = max(shakeAmt, gain * 4.2f) },
+                    onArcFire = { mx, my, tx, ty ->
+                        tracerShots += TracerShot(mx, my, tx, ty, r = 0.42f, g = 0.90f, b = 1.0f, maxAge = 0.36f)
+                        player.isDead = true
+                        shakeAmt = 16f
+                        audio.playSfx("electric_arc", 1.0f)
+                        audio.playSfx("capture_death", 0.90f)
+                        audio.triggerDramaticSilence(0.90f)
+                        showToast("ARC-SHOCKED")
+                    },
+                    onCapture = {
+                        player.isCaptured = true
+                        shakeAmt = 12f
+                        audio.playSfx("capture_death", 0.95f)
+                        audio.triggerDramaticSilence(0.90f)
+                    }
+                )
+            } else {
+                h.update(dt, dummySafePlayer, solids, audio, {}, { _, _, _, _ -> }, {})
+            }
+            if (!h.isDead) {
+                val d = hypot(h.x - player.x, h.y - player.y)
+                if (d < 680f) maxProximity = max(maxProximity, ((1f - d / 680f).coerceIn(0f, 1f)).pow(1.2f))
+                if (h.state == SoldierState.ALERT) maxPursuit = 1f
+            }
+        }
+
+        // Witness check: if player is piloting a Volt Robot and just attacked/acted rogue,
+        // ANY other living enemy with LOS immediately kills the robot and sends player back UNHARMED!
+        val activeRogue = possessedRobot
+        if (controlMode == ControlMode.ROBOT_POSSESS && activeRogue != null && !activeRogue.isDead && activeRogue.rogueExposedTimer > 0f) {
+            checkRogueRobotWitnesses(activeRogue, solidsWithCrates)
         }
 
         dangerLevel += (max(maxTension, maxPursuit) - dangerLevel) * min(1f, dt * 4f)
@@ -597,12 +927,451 @@ class UnseenGLSurfaceView(
 
         atmosphere.update(dt, timeSec, camX, viewW, player.x, player.y, player.vx, level.soldiers)
 
-        // Dynamic camera: pulls forward slightly wider during dog chase so you see approaching slides/doors!
-        val lookAhead = if (anyDogChasing) 168f else 120f
-        val targetCamX = (player.x + player.facing * lookAhead - viewW * 0.44f).coerceIn(0f, max(0f, level.worldWidth - viewW))
-        val targetCamY = (player.y - viewH * 0.74f).coerceIn(55f, 195f)
-        camX += (targetCamX - camX) * min(1f, dt * (if (anyDogChasing) 5.8f else 4.5f))
-        camY += (targetCamY - camY) * min(1f, dt * 4.0f)
+        // Dynamic Camera: centers directly on controlled device OR possessed robot OR alien!
+        if (controlMode == ControlMode.DEVICE_LINK) {
+            val focus = currentLinkFocusPoint()
+            if (focus != null) {
+                val targetCamX = (focus.first - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+                val targetCamY = (focus.second - viewH * 0.48f).coerceIn(55f, 195f)
+                camX += (targetCamX - camX) * min(1f, dt * 6.8f)
+                camY += (targetCamY - camY) * min(1f, dt * 6.0f)
+            }
+        } else if (controlMode == ControlMode.ROBOT_POSSESS && possessedRobot != null) {
+            val vr = possessedRobot!!
+            val targetCamX = (vr.x + vr.facing * 95f - viewW * 0.50f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+            val targetCamY = (vr.y - viewH * 0.72f).coerceIn(55f, 195f)
+            camX += (targetCamX - camX) * min(1f, dt * 5.8f)
+            camY += (targetCamY - camY) * min(1f, dt * 5.0f)
+        } else if (controlMode == ControlMode.ALIEN) {
+            val lookAhead = if (anyDogChasing) 168f else 120f
+            val targetCamX = (player.x + player.facing * lookAhead - viewW * 0.44f).coerceIn(0f, max(0f, level.worldWidth - viewW))
+            val targetCamY = (player.y - viewH * 0.74f).coerceIn(55f, 195f)
+            camX += (targetCamX - camX) * min(1f, dt * (if (anyDogChasing) 5.8f else 4.5f))
+            camY += (targetCamY - camY) * min(1f, dt * 4.0f)
+        }
+    }
+
+    private fun currentLinkTarget(): LinkTarget? = linkTargets.getOrNull(linkIdx)
+
+    private fun currentLinkFocusPoint(): Pair<Float, Float>? {
+        return when (controlMode) {
+            ControlMode.DEVICE_LINK -> currentLinkTarget()?.let { Pair(it.x, it.y) }
+            ControlMode.ROBOT_POSSESS -> possessedRobot?.let { Pair(it.x, it.centerY()) }
+            else -> null
+        }
+    }
+
+    private fun refreshLinkTargets() {
+        val prevKey = currentLinkTarget()?.let {
+            when (it) {
+                is LinkTarget.Device -> "d:${it.dev.id}"
+                is LinkTarget.Robot -> "r:${it.robot.id}"
+                is LinkTarget.Outlet -> "o:${it.outlet.id}"
+            }
+        }
+        val list = mutableListOf<LinkTarget>()
+        val px = player.centerX()
+        val py = player.centerY()
+        for (dev in level.devices) {
+            if (dev.exploded) continue
+            if (hypot(dev.x - px, dev.y - py) <= linkRange) {
+                list += LinkTarget.Device(dev)
+            }
+        }
+        for (vr in level.voltRobots) {
+            if (vr.isDead) continue
+            if (hypot(vr.x - px, vr.centerY() - py) <= linkRange) {
+                list += LinkTarget.Robot(vr)
+            }
+        }
+        for (o in level.outlets) {
+            if (hypot(o.x - px, o.y - py) <= linkRange) {
+                list += LinkTarget.Outlet(o)
+            }
+        }
+        list.sortBy { it.x }
+        linkTargets = list
+        if (list.isEmpty()) {
+            linkIdx = 0
+        } else {
+            val found = if (prevKey != null) list.indexOfFirst {
+                when (it) {
+                    is LinkTarget.Device -> "d:${it.dev.id}" == prevKey
+                    is LinkTarget.Robot -> "r:${it.robot.id}" == prevKey
+                    is LinkTarget.Outlet -> "o:${it.outlet.id}" == prevKey
+                }
+            } else -1
+            if (found >= 0) linkIdx = found
+            else {
+                // Default to nearest target to the alien!
+                linkIdx = list.indices.minByOrNull { hypot(list[it].x - px, list[it].y - py) } ?: 0
+            }
+        }
+    }
+
+    private fun enterLinkMode() {
+        refreshLinkTargets()
+        if (linkTargets.isEmpty()) {
+            showToast("NO DEVICES IN RANGE")
+            return
+        }
+        player.cancelAutoMove()
+        player.vx = 0f
+        controlMode = ControlMode.DEVICE_LINK
+        linkCycleCooldown = 0.25f
+        linkAutoReleaseTimer = 0f
+        audio.playSfx("link_enter", 0.72f)
+        showToast("NEURAL LINK ACTIVE")
+    }
+
+    private fun exitLinkMode() {
+        if (controlMode == ControlMode.ROBOT_POSSESS) {
+            ejectFromRobot(destroyed = false)
+            return
+        }
+        if (controlMode == ControlMode.DEVICE_LINK) {
+            controlMode = ControlMode.ALIEN
+            linkAutoReleaseTimer = 0f
+            audio.playSfx("link_exit", 0.65f)
+        }
+    }
+
+    private fun ejectFromRobot(destroyed: Boolean) {
+        val vr = possessedRobot
+        if (vr != null) {
+            if (destroyed) vr.destroy(audio) else vr.startReboot()
+        }
+        possessedRobot = null
+        controlMode = ControlMode.ALIEN
+        if (destroyed) {
+            // Player returns to alien completely UNHARMED — only the robot dies!
+            shakeAmt = max(shakeAmt, 12f)
+            hitstopTimer = 0.06f
+            showToast("ROBOT DESTROYED — SAFE RETURN")
+        } else {
+            audio.playSfx("link_exit", 0.65f)
+            showToast("LINK RELEASED")
+        }
+    }
+
+    private fun nextOutletInCircuit(from: ElectricalOutlet): ElectricalOutlet? {
+        val group = level.outlets.filter { it.circuit == from.circuit }.sortedBy { it.x }
+        if (group.size < 2) return null
+        val i = group.indexOfFirst { it.id == from.id }
+        return group[(i + 1) % group.size]
+    }
+
+    private fun beginOutletWarp(from: ElectricalOutlet, to: ElectricalOutlet) {
+        if (from.id == to.id) return
+        player.cancelAutoMove()
+        player.vx = 0f
+        player.vy = 0f
+        warpFromOutlet = from
+        warpToOutlet = to
+        warpTimer = 0f
+        from.flashTimer = 0.55f
+        atmosphere.emitImpactSparks(from.x, from.y, count = 14)
+        controlMode = ControlMode.OUTLET_WARP
+        audio.playSfx("warp_zip", 0.90f)
+        shakeAmt = max(shakeAmt, 4.5f)
+    }
+
+    private fun applyDevicePower(dev: ControllableDevice, off: Boolean) {
+        dev.poweredOff = off
+        for (lid in dev.targetLightIds) level.lights.firstOrNull { it.id == lid }?.enabled = !off
+        for (cid in dev.targetCameraIds) level.cameras.firstOrNull { it.id == cid }?.enabled = !off
+        for (did in dev.targetDroneIds) level.drones.firstOrNull { it.id == did }?.enabled = !off
+        for (lid in dev.targetLaserIds) level.lasers.firstOrNull { it.id == lid }?.enabled = !off
+        dev.switchId?.let { sid ->
+            level.switches.firstOrNull { it.id == sid }?.let { it.activated = off }
+        }
+    }
+
+    private fun unlockDeviceDoors(dev: ControllableDevice) {
+        var openedAny = false
+        for (did in dev.targetDoorIds) {
+            level.doors.firstOrNull { it.id == did }?.let { d ->
+                if (d.locked || !d.isOpen) {
+                    d.locked = false
+                    d.isOpen = true
+                    openedAny = true
+                }
+            }
+        }
+        dev.unlockDone = true
+        if (openedAny) {
+            audio.playSfx("unlock_chime", 0.90f)
+            audio.playSfx("door_hydraulic", 0.85f)
+            shakeAmt = max(shakeAmt, 4.0f)
+            showToast("DOOR UNLOCKED")
+        }
+    }
+
+    private fun emitLureFrom(x: Float, y: Float, dev: ControllableDevice? = null) {
+        if (dev != null) {
+            if (!dev.canLure || dev.lureCooldown > 0f) return
+            dev.lureCooldown = 1.6f
+            dev.lureRingTimer = 1.05f
+        }
+        val ev = SoundEvent(x, y, 620f, 1.0f)
+        for (s in level.soldiers) s.hearSound(ev)
+        for (vr in level.voltRobots) vr.hearSound(ev)
+        for (h in level.heavies) h.hearSound(ev)
+        for (dg in level.dogs) dg.hearSound(ev, audio, player.x, player.y)
+        audio.playSfx("lure_ping", 0.90f, ((x - camX - viewW * 0.5f) / 480f).coerceIn(-1f, 1f))
+        showToast("LURE PING SENT")
+    }
+
+    private fun applyBlastDamage(bx: Float, by: Float, radius: Float, emittedSounds: MutableList<SoundEvent>) {
+        explosions += ExplosionFX(bx, by, age = 0f, maxAge = 0.65f, radius = radius)
+        atmosphere.emitImpactSparks(bx, by, count = 32)
+        audio.playSfx("explosion", 1.0f)
+        shakeAmt = max(shakeAmt, 18f)
+        hitstopTimer = 0.06f
+        closeCallFlash = 0.72f
+        val blastSound = SoundEvent(bx, by, 720f, 1.0f)
+        emittedSounds += blastSound
+
+        var kills = 0
+        for (s in level.soldiers) {
+            if (!s.isDead && hypot(s.x - bx, (s.y - 72f) - by) <= radius) { s.kill(); kills++ }
+        }
+        for (vr in level.voltRobots) {
+            if (!vr.isDead && hypot(vr.x - bx, vr.centerY() - by) <= radius) {
+                vr.destroy(null)
+                if (possessedRobot?.id == vr.id) ejectFromRobot(destroyed = true)
+                kills++
+            }
+        }
+        for (h in level.heavies) {
+            if (!h.isDead && hypot(h.x - bx, (h.y - 90f) - by) <= radius) { h.kill(); kills++ }
+        }
+        for (dg in level.dogs) {
+            if (!dg.isDead && hypot(dg.x - bx, (dg.y - 32f) - by) <= radius) { dg.kill(); kills++ }
+        }
+        for (dr in level.drones) {
+            if (!dr.destroyed && hypot(dr.x - bx, dr.y - by) <= radius) { dr.destroyed = true; dr.light.enabled = false; kills++ }
+        }
+        for (c in level.cameras) {
+            if (!c.destroyed && hypot(c.x - bx, c.y - by) <= radius) { c.destroyed = true; c.light.enabled = false }
+        }
+        if (kills > 0) showToast("BOOM — $kills NEUTRALIZED")
+        else showToast("OVERHEATED & EXPLODED")
+    }
+
+    private fun detonateDevice(dev: ControllableDevice, emittedSounds: MutableList<SoundEvent>) {
+        if (dev.exploded) return
+        dev.exploded = true
+        dev.overheating = false
+        applyDevicePower(dev, off = true)
+        for (cid in dev.targetCameraIds) level.cameras.firstOrNull { it.id == cid }?.let { it.destroyed = true; it.light.enabled = false }
+        for (did in dev.targetDroneIds) level.drones.firstOrNull { it.id == did }?.let { it.destroyed = true; it.light.enabled = false }
+        // Blowing a door-lock relay pops the lock open loudly (prevents softlocks!)
+        if (dev.targetDoorIds.isNotEmpty()) unlockDeviceDoors(dev)
+        applyBlastDamage(dev.x, dev.y, 215f, emittedSounds)
+        if (controlMode == ControlMode.DEVICE_LINK && (currentLinkTarget() as? LinkTarget.Device)?.dev?.id == dev.id) {
+            linkAutoReleaseTimer = 0.55f
+        }
+    }
+
+    private fun detonateRobot(vr: VoltRobotAI, emittedSounds: MutableList<SoundEvent>) {
+        if (vr.isDead) return
+        val wasPossessed = (possessedRobot?.id == vr.id)
+        vr.destroy(null)
+        applyBlastDamage(vr.x, vr.centerY(), 205f, emittedSounds)
+        if (wasPossessed) {
+            possessedRobot = null
+            controlMode = ControlMode.ALIEN
+            showToast("ROBOT DETONATED — SAFE")
+        } else if (controlMode == ControlMode.DEVICE_LINK && (currentLinkTarget() as? LinkTarget.Robot)?.robot?.id == vr.id) {
+            linkAutoReleaseTimer = 0.55f
+        }
+    }
+
+    private fun triggerLinkLure() {
+        when (val t = currentLinkTarget()) {
+            is LinkTarget.Device -> emitLureFrom(t.dev.x, t.dev.y, t.dev)
+            is LinkTarget.Robot -> emitLureFrom(t.robot.x, t.robot.centerY(), null)
+            else -> {}
+        }
+    }
+
+    private fun triggerLinkTogglePower() {
+        when (val t = currentLinkTarget()) {
+            is LinkTarget.Device -> {
+                if (!t.dev.canShutdown) return
+                val nextOff = !t.dev.poweredOff
+                applyDevicePower(t.dev, nextOff)
+                audio.playSfx("switch_throw", 0.78f)
+                showToast(if (nextOff) "DEVICE SHUT DOWN" else "POWER RESTORED")
+            }
+            is LinkTarget.Robot -> {
+                t.robot.startReboot()
+                t.robot.rebootTimer = 5.5f
+                audio.playSfx("switch_throw", 0.78f)
+                showToast("ROBOT POWERED DOWN")
+            }
+            else -> {}
+        }
+    }
+
+    private fun triggerLinkOverheat() {
+        when (val t = currentLinkTarget()) {
+            is LinkTarget.Device -> {
+                if (!t.dev.canExplode) return
+                t.dev.overheating = true
+                t.dev.overheatTimer = 0f
+                audio.playSfx("overheat_warn", 0.92f)
+                showToast("OVERHEATING...")
+            }
+            is LinkTarget.Robot -> {
+                if (t.robot.isDead || t.robot.overheating) return
+                t.robot.overheating = true
+                t.robot.overheatTimer = 0f
+                audio.playSfx("overheat_warn", 0.92f)
+                showToast("ROBOT OVERHEATING...")
+            }
+            else -> {}
+        }
+    }
+
+    private fun triggerLinkPrimaryAction(emittedSounds: MutableList<SoundEvent>) {
+        when (val t = currentLinkTarget()) {
+            is LinkTarget.Device -> {
+                if (t.dev.canUnlock) {
+                    unlockDeviceDoors(t.dev)
+                } else {
+                    triggerLinkLure()
+                }
+            }
+            is LinkTarget.Robot -> {
+                if (!t.robot.isDead) {
+                    possessedRobot = t.robot
+                    t.robot.isPossessed = true
+                    t.robot.rebootTimer = 0f
+                    t.robot.rogueExposedTimer = 0f
+                    controlMode = ControlMode.ROBOT_POSSESS
+                    audio.playSfx("link_enter", 0.85f, 0f, 1.18f)
+                    showToast("PILOTING VOLT-MK3")
+                }
+            }
+            is LinkTarget.Outlet -> {
+                val src = level.outlets.firstOrNull { hypot(player.x - it.x, (player.y - 32f) - it.y) <= 130f }
+                if (src == null) {
+                    showToast("STAND NEAR AN OUTLET")
+                } else if (src.id == t.outlet.id) {
+                    nextOutletInCircuit(src)?.let { beginOutletWarp(src, it) }
+                } else {
+                    beginOutletWarp(src, t.outlet)
+                }
+            }
+            null -> {}
+        }
+    }
+
+    private fun performPossessedRobotZap(vr: VoltRobotAI, solids: List<Rect2D>, emittedSounds: MutableList<SoundEvent>) {
+        if (!vr.triggerRogueZap()) return
+        val mx = vr.muzzleX()
+        val my = vr.muzzleY()
+        val range = 245f
+        val endDefaultX = mx + vr.facing * range
+        var hitX = endDefaultX
+        var hitY = my
+        var hitSomething = false
+
+        emittedSounds += SoundEvent(mx, my, 420f, 0.90f)
+        audio.playSfx("electric_arc", 0.95f)
+        shakeAmt = max(shakeAmt, 7.5f)
+        atmosphere.emitImpactSparks(mx, my, count = 10)
+
+        fun inArc(tx: Float, ty: Float): Boolean {
+            val dx = tx - mx
+            val dy = ty - my
+            return (dx * vr.facing) in -10f..range && abs(dy) <= 135f &&
+                Raycast2D.hasLineOfSight(mx, my, tx, ty, solids)
+        }
+
+        // Electrocute any enemy in front of the Tesla prongs!
+        for (s in level.soldiers) {
+            if (!s.isDead && inArc(s.x, s.y - 72f)) {
+                s.kill(); hitX = s.x; hitY = s.y - 72f; hitSomething = true; break
+            }
+        }
+        if (!hitSomething) {
+            for (other in level.voltRobots) {
+                if (other.id != vr.id && !other.isDead && inArc(other.x, other.centerY())) {
+                    other.destroy(null); hitX = other.x; hitY = other.centerY(); hitSomething = true; break
+                }
+            }
+        }
+        if (!hitSomething) {
+            for (h in level.heavies) {
+                if (!h.isDead && inArc(h.x, h.y - 90f)) {
+                    h.kill(); hitX = h.x; hitY = h.y - 90f; hitSomething = true; break
+                }
+            }
+        }
+        if (!hitSomething) {
+            for (dg in level.dogs) {
+                if (!dg.isDead && inArc(dg.x, dg.y - 34f)) {
+                    dg.kill(); hitX = dg.x; hitY = dg.y - 34f; hitSomething = true; break
+                }
+            }
+        }
+        if (!hitSomething) {
+            for (dr in level.drones) {
+                if (!dr.destroyed && inArc(dr.x, dr.y)) {
+                    dr.destroyed = true; dr.light.enabled = false; hitX = dr.x; hitY = dr.y; hitSomething = true; break
+                }
+            }
+        }
+        tracerShots += TracerShot(mx, my, hitX, hitY, r = 0.28f, g = 0.94f, b = 1.0f, maxAge = 0.30f)
+        if (hitSomething) {
+            atmosphere.emitImpactSparks(hitX, hitY, count = 18)
+            showToast("TARGET ELECTROCUTED")
+        }
+        // Immediately check if another surviving enemy witnessed this rogue attack!
+        checkRogueRobotWitnesses(vr, solids)
+    }
+
+    private fun checkRogueRobotWitnesses(rogue: VoltRobotAI, solids: List<Rect2D>) {
+        if (rogue.isDead || rogue.rogueExposedTimer <= 0f) return
+        val onKill: (Float, Float, Float, Float, Float, VoltRobotAI) -> Unit = { wx, wy, cr, cg, cb, target ->
+            tracerShots += TracerShot(wx, wy, target.centerX(), target.centerY(), r = cr, g = cg, b = cb, maxAge = 0.36f)
+            atmosphere.emitImpactSparks(target.centerX(), target.centerY(), count = 24)
+            explosions += ExplosionFX(target.centerX(), target.centerY(), age = 0f, maxAge = 0.42f, radius = 92f)
+            ejectFromRobot(destroyed = true)
+        }
+        for (s in level.soldiers) {
+            if (s.checkWitnessRogueRobot(rogue, solids, audio) { wx, wy, r ->
+                    audio.playSfx("gunshot", 0.95f)
+                    onKill(wx, wy, 1.0f, 0.78f, 0.36f, r)
+                }) return
+        }
+        for (other in level.voltRobots) {
+            if (other.checkWitnessRogueRobot(rogue, solids, audio) { wx, wy, r ->
+                    audio.playSfx("electric_arc", 0.95f)
+                    onKill(wx, wy, 0.28f, 0.92f, 1.0f, r)
+                }) return
+        }
+        for (h in level.heavies) {
+            if (h.checkWitnessRogueRobot(rogue, solids, audio) { wx, wy, r ->
+                    audio.playSfx("electric_arc", 1.0f)
+                    onKill(wx, wy, 0.42f, 0.90f, 1.0f, r)
+                }) return
+        }
+        for (dr in level.drones) {
+            if (dr.checkWitnessRogueRobot(rogue, solids, audio) { wx, wy, r ->
+                    audio.playSfx("electric_arc", 0.90f)
+                    onKill(wx, wy, 1.0f, 0.36f, 0.26f, r)
+                }) return
+        }
+        for (c in level.cameras) {
+            if (c.checkWitnessRogueRobot(rogue, solids, audio) { wx, wy, r ->
+                    audio.playSfx("electric_arc", 0.85f)
+                    onKill(wx, wy, 1.0f, 0.26f, 0.22f, r)
+                }) return
+        }
     }
 
     private fun triggerSwitch(sw: ElectricalSwitch, emittedSounds: MutableList<SoundEvent>) {
@@ -616,7 +1385,9 @@ class UnseenGLSurfaceView(
         sw.targetDoorId?.let { did ->
             val door = level.doors.firstOrNull { it.id == did }
             if (door != null && !door.isOpen) {
+                door.locked = false
                 door.isOpen = true
+                audio.playSfx("unlock_chime", 0.85f)
                 audio.playSfx("door_hydraulic", 0.85f)
                 showToast("BULKHEAD UNLOCKED")
             }
@@ -732,11 +1503,40 @@ class UnseenGLSurfaceView(
             }
         }
 
-        // 7. Electrical Breaker Status Diode
+        // 7. Electrical Breaker Status Diode, Electrical Outlets & Controllable Relay Terminals
         for (sw in level.switches) {
             val emR = if (sw.activated) 0.12f else 0.90f
             val emG = if (sw.activated) 0.85f else 0.18f
             renderer.drawSolidRect(sw.x - 4f, sw.y - 54f, 8f, 8f, 0.3f, 0.3f, 0.3f, 1f, emR, emG, 0.14f)
+        }
+        val outletTex = tm.getPair("electrical_outlet")
+        for (o in level.outlets) {
+            if (o.x < cX - 80f || o.x > cX + viewW + 80f) continue
+            renderer.drawSprite(outletTex, o.x - 28f, o.y - 28f, 56f, 56f)
+            val near = o.isNear(player.x, player.y)
+            val pulse = 0.55f + 0.45f * sin(timeSec * (if (near || o.flashTimer > 0f) 10f else 3.2f) + o.x * 0.02f)
+            val boost = if (o.flashTimer > 0f) 2.2f else if (near || controlMode == ControlMode.DEVICE_LINK) 1.55f else 0.78f
+            renderer.drawSolidRect(o.x - 10f, o.y + 12f, 20f, 3.6f, 0.25f, 0.92f, 1.0f, 1f, 0.22f * pulse * boost, 0.92f * pulse * boost, 1.0f * pulse * boost)
+        }
+        val relayTex = tm.getPair("relay_terminal")
+        for (dev in level.devices) {
+            if (!dev.mountedProp) continue
+            if (dev.x < cX - 80f || dev.x > cX + viewW + 80f) continue
+            val jx = if (dev.overheating) sin(timeSec * 68f) * 2.8f else 0f
+            val tr = when { dev.exploded -> 0.26f; dev.overheating -> 1.38f; dev.poweredOff -> 0.62f; else -> 1.0f }
+            val tg = when { dev.exploded -> 0.24f; dev.overheating -> 0.62f; dev.poweredOff -> 0.66f; else -> 1.0f }
+            val tb = when { dev.exploded -> 0.24f; dev.overheating -> 0.36f; dev.poweredOff -> 0.70f; else -> 1.0f }
+            renderer.drawSprite(relayTex, dev.x - 28f + jx, dev.y - 28f, 56f, 56f, tintR = tr, tintG = tg, tintB = tb)
+            if (!dev.exploded) {
+                val (lr, lg, lb, mul) = when {
+                    dev.overheating -> arrayOf(1.0f, 0.28f, 0.10f, 2.2f * (0.5f + 0.5f * sin(timeSec * 28f)))
+                    dev.unlockDone -> arrayOf(0.18f, 0.95f, 0.52f, 1.35f)
+                    dev.poweredOff -> arrayOf(0.32f, 0.38f, 0.42f, 0.45f)
+                    dev.kind == DeviceKind.DOOR_LOCK -> arrayOf(1.0f, 0.46f, 0.16f, 1.25f)
+                    else -> arrayOf(0.24f, 0.88f, 1.0f, 1.25f)
+                }
+                renderer.drawSolidRect(dev.x - 10f + jx, dev.y - 10f, 20f, 6f, lr, lg, lb, 1f, lr * mul, lg * mul, lb * mul)
+            }
         }
 
         // 8. Pushable Steel Crates + Contact Shadows
@@ -746,11 +1546,17 @@ class UnseenGLSurfaceView(
             renderer.drawSprite(crateTex, c.x, c.y, c.w, c.h)
         }
 
-        // 9. Hydraulic Blast Doors (+ pulsing amber warning strobe over Slam Gates!)
+        // 9. Hydraulic Blast Doors (+ locked status LED & warning strobe over Slam Gates!)
         val doorTex = tm.getPair("bulkhead_door")
         for (d in level.doors) {
             val col = d.currentCollider()
             if (col.h > 2f) renderer.drawSprite(doorTex, col.x, col.y, col.w, col.h)
+            if (d.locked) {
+                val p = 0.55f + 0.45f * sin(timeSec * 5.2f)
+                renderer.drawSolidRect(d.x + 6f, d.y + 42f, d.w - 12f, 6f, 1.0f, 0.24f, 0.14f, 1f, 1.2f * p, 0.26f * p, 0.14f * p)
+            } else {
+                renderer.drawSolidRect(d.x + 6f, d.y - 12f, d.w - 12f, 5f, 0.18f, 0.96f, 0.50f, 1f, 0.22f, 1.15f, 0.58f)
+            }
             if (d.slamCloseOnPassX > -9000f) {
                 val pulse = 0.45f + 0.55f * sin(timeSec * (if (d.hasSlammed) 18f else 6f))
                 val r = if (d.hasSlammed) 1.0f else 0.98f
@@ -768,12 +1574,15 @@ class UnseenGLSurfaceView(
         val solidsWithCrates = level.allSolids() + level.crates.map { it.rect() }
         renderLaserGrids(cX, solidsWithCrates)
 
-        // 12. ALL 4 ENEMY TYPES + MAIN ALIEN CHARACTER (Normal-Mapped + Emissive!)
+        // 12. ALL ENEMY TYPES + VOLT ROBOTS + MAIN ALIEN CHARACTER (Normal-Mapped + Emissive!)
         for (h in level.heavies) h.render(renderer, heavyTex)
         for (s in level.soldiers) s.render(renderer, soldierTex)
+        for (vr in level.voltRobots) vr.render(renderer, voltTex, timeSec)
         for (dg in level.dogs) dg.render(renderer, dogTex)
         for (dr in level.drones) dr.render(renderer, droneTex)
-        player.render(renderer, alienTex, timeSec)
+        if (controlMode != ControlMode.OUTLET_WARP) {
+            player.render(renderer, alienTex, timeSec)
+        }
 
         // 12a. Hide-Behind Cover & Teaser Kennel Bars (layer = 2 in front of actors!)
         for (p in level.props) {
@@ -878,6 +1687,7 @@ class UnseenGLSurfaceView(
         }
 
         if (screenMode == ScreenMode.PLAYING) {
+            drawWorldLinkVisuals(c, cX, cY, scale)
             for (r in tapRipples) {
                 val p = r.age / r.maxAge
                 val sx = (r.x - cX) * scale; val sy = (r.y - cY) * scale
@@ -932,6 +1742,155 @@ class UnseenGLSurfaceView(
         }
     }
 
+    private fun drawWorldLinkVisuals(c: Canvas, cX: Float, cY: Float, scale: Float) {
+        val h = screenH.toFloat()
+
+        // 1. Acoustic Lure Expanding Pulse Rings (amber-cyan sonar waves!)
+        for (dev in level.devices) {
+            if (dev.lureRingTimer > 0f) {
+                val p = 1f - (dev.lureRingTimer / 1.05f).coerceIn(0f, 1f)
+                val sx = (dev.x - cX) * scale
+                val sy = (dev.y - cY) * scale
+                for (k in 0..2) {
+                    val kp = (p + k * 0.24f) % 1f
+                    val alpha = ((1f - kp) * 180f).toInt().coerceIn(0, 255)
+                    c.drawCircle(sx, sy, (28f + kp * 290f) * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(alpha, 96, 228, 252)
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.6f
+                    })
+                }
+            }
+            if (dev.overheating) {
+                val p = (dev.overheatTimer / dev.overheatDuration).coerceIn(0f, 1f)
+                val sx = (dev.x - cX) * scale
+                val sy = (dev.y - cY) * scale
+                c.drawCircle(sx, sy, (28f + p * 44f) * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb((180 + 70 * p).toInt(), 255, (140 * (1f - p)).toInt().coerceAtLeast(45), 32)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3.8f
+                })
+            }
+        }
+
+        // 2. Subtle diegetic hint tags above nearby electrical outlets & locked doors
+        if (controlMode == ControlMode.ALIEN) {
+            val tagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(215, 118, 238, 252)
+                textAlign = Paint.Align.CENTER
+                textSize = h * 0.019f
+                typeface = stencilType
+                letterSpacing = 0.14f
+                setShadowLayer(6f, 0f, 2f, Color.argb(200, 0, 0, 0))
+            }
+            for (o in level.outlets) {
+                if (!o.isNear(player.x, player.y)) continue
+                val sx = (o.x - cX) * scale
+                val sy = (o.y - 42f - cY) * scale
+                c.drawText("WARP [USE]", sx, sy, tagP)
+            }
+        }
+
+        // 3. Bio-electric Neural Concentration Tether (sine wave filament — NOT green orbs!)
+        if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) {
+            val ax = (player.centerX() - cX) * scale
+            val ay = (player.y - 46f - cY) * scale
+            val focus = currentLinkFocusPoint()
+
+            // Subtle breathing concentration pulse rings around alien head
+            val rPulse = (timeSec * 1.15f) % 1f
+            c.drawCircle(ax, ay, (18f + rPulse * 38f) * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(((1f - rPulse) * 145).toInt(), 92, 224, 248)
+                style = Paint.Style.STROKE
+                strokeWidth = 2.0f
+            })
+
+            if (focus != null) {
+                val tx = (focus.first - cX) * scale
+                val ty = (focus.second - cY) * scale
+                val dx = tx - ax
+                val dy = ty - ay
+                val len = hypot(dx, dy).coerceAtLeast(1f)
+                val nx = -dy / len
+                val ny = dx / len
+                val path = Path()
+                val segs = 28
+                for (i in 0..segs) {
+                    val u = i / segs.toFloat()
+                    val env = sin(u * Math.PI.toFloat())
+                    val wave = sin(u * 14f - timeSec * 11f) * 9.5f * env
+                    val px = ax + dx * u + nx * wave
+                    val py = ay + dy * u + ny * wave
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(120, 48, 200, 245)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 4.6f
+                    strokeCap = Paint.Cap.ROUND
+                })
+                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(225, 195, 248, 255)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.8f
+                    strokeCap = Paint.Cap.ROUND
+                })
+                // Subtle traveling neural signal dash dots along tether
+                for (k in 0..2) {
+                    val u = (timeSec * 0.9f + k * 0.33f) % 1f
+                    val env = sin(u * Math.PI.toFloat())
+                    val wave = sin(u * 14f - timeSec * 11f) * 9.5f * env
+                    val px = ax + dx * u + nx * wave
+                    val py = ay + dy * u + ny * wave
+                    c.drawCircle(px, py, 3.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(235, 220, 252, 255)
+                    })
+                }
+            }
+        }
+
+        // 4. Target Reticles for all reachable linkable devices / Volt Robots / Outlets
+        if (controlMode == ControlMode.DEVICE_LINK) {
+            val activeTarget = currentLinkTarget()
+            val lblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = h * 0.020f
+                typeface = stencilType
+                letterSpacing = 0.14f
+                setShadowLayer(6f, 0f, 2f, Color.argb(210, 0, 0, 0))
+            }
+            for ((i, t) in linkTargets.withIndex()) {
+                val sx = (t.x - cX) * scale
+                val sy = (t.y - cY) * scale
+                if (sx < -100f || sx > screenW + 100f) continue
+                val isSel = (i == linkIdx && activeTarget != null)
+                val half = (if (isSel) 42f else 28f) * scale
+                val col = when {
+                    isSel && t is LinkTarget.Robot -> Color.argb(240, 88, 248, 210)
+                    isSel && t is LinkTarget.Outlet -> Color.argb(240, 108, 216, 255)
+                    isSel && (t as? LinkTarget.Device)?.dev?.canUnlock == true -> Color.argb(240, 255, 198, 92)
+                    isSel -> Color.argb(240, 118, 238, 252)
+                    else -> Color.argb(115, 138, 206, 222)
+                }
+                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = col; style = Paint.Style.STROKE; strokeWidth = if (isSel) 3.2f else 1.8f; strokeCap = Paint.Cap.ROUND
+                }
+                val arm = half * 0.36f
+                // Four crisp corner brackets (clinical surveillance aesthetic!)
+                c.drawLine(sx - half, sy - half, sx - half + arm, sy - half, bp)
+                c.drawLine(sx - half, sy - half, sx - half, sy - half + arm, bp)
+                c.drawLine(sx + half, sy - half, sx + half - arm, sy - half, bp)
+                c.drawLine(sx + half, sy - half, sx + half, sy - half + arm, bp)
+                c.drawLine(sx - half, sy + half, sx - half + arm, sy + half, bp)
+                c.drawLine(sx - half, sy + half, sx - half, sy + half - arm, bp)
+                c.drawLine(sx + half, sy + half, sx + half - arm, sy + half, bp)
+                c.drawLine(sx + half, sy + half, sx + half, sy + half - arm, bp)
+                lblP.color = col
+                c.drawText(t.label, sx, sy - half - 10f, lblP)
+            }
+        }
+    }
+
     private fun updateHudMetrics(w: Float, h: Float) {
         val unit = min(w, h)
         val pad = unit * 0.032f
@@ -942,12 +1901,13 @@ class UnseenGLSurfaceView(
         joyBaseCx = pad + joyOuterR + unit * 0.012f
         joyBaseCy = h - pad - joyOuterR - unit * 0.012f
 
-        // Bottom-right ergonomic action cluster
+        // Bottom-right ergonomic action cluster (Normal Alien mode)
         jumpR = unit * 0.084f
         duckR = unit * 0.066f
         runR = unit * 0.066f
         useR = unit * 0.058f
         camoR = unit * 0.060f
+        linkBtnR = unit * 0.060f
 
         jumpCx = w - pad - jumpR
         jumpCy = h - pad - jumpR
@@ -959,6 +1919,26 @@ class UnseenGLSurfaceView(
         useCy = jumpCy - jumpR - useR - unit * 0.022f
         runCx = duckCx + unit * 0.008f
         runCy = duckCy - duckR - runR - unit * 0.022f
+        linkBtnCx = camoCx + unit * 0.008f
+        linkBtnCy = camoCy - camoR - linkBtnR - unit * 0.022f
+
+        // Link / Robot Possess action deck (same clean bottom-right ergonomic arc!)
+        linkAct4R = unit * 0.080f
+        linkAct3R = unit * 0.068f
+        linkAct2R = unit * 0.062f
+        linkAct1R = unit * 0.062f
+        linkBackR = unit * 0.058f
+
+        linkAct4Cx = w - pad - linkAct4R
+        linkAct4Cy = h - pad - linkAct4R
+        linkAct3Cx = linkAct4Cx - linkAct4R - linkAct3R - unit * 0.022f
+        linkAct3Cy = h - pad - linkAct3R - unit * 0.006f
+        linkAct2Cx = linkAct3Cx - linkAct3R - linkAct2R - unit * 0.020f
+        linkAct2Cy = h - pad - linkAct2R - unit * 0.010f
+        linkAct1Cx = linkAct3Cx + unit * 0.006f
+        linkAct1Cy = linkAct3Cy - linkAct3R - linkAct1R - unit * 0.022f
+        linkBackCx = linkAct4Cx - unit * 0.008f
+        linkBackCy = linkAct4Cy - linkAct4R - linkBackR - unit * 0.022f
 
         // Top-right pause
         pauseR = unit * 0.032f
@@ -974,17 +1954,74 @@ class UnseenGLSurfaceView(
         // --- BOTTOM-LEFT: 360° ANALOG THUMBPAD ---
         drawThumbpad(c)
 
-        val jumpHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - jumpCx, it.y - jumpCy) <= jumpR * 1.15f }
-        val useHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - useCx, it.y - useCy) <= useR * 1.15f }
-        val camoHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - camoCx, it.y - camoCy) <= camoR * 1.15f } || input.camoHeld
-        val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - runCx, it.y - runCy) <= runR * 1.25f } ||
-            KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || rTriggerHeld
+        if (controlMode == ControlMode.DEVICE_LINK) {
+            val t = currentLinkTarget()
+            val bannerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(230, 128, 236, 252)
+                textAlign = Paint.Align.CENTER; textSize = unit * 0.024f; letterSpacing = 0.20f; typeface = stencilType
+            }
+            val subLbl = when (t) {
+                is LinkTarget.Device -> "LINKED: ${t.label}  (< / > CYCLE)"
+                is LinkTarget.Robot -> "UNIT: VOLT-MK3  (< / > CYCLE)"
+                is LinkTarget.Outlet -> "OUTLET: ${t.label}  (< / > CYCLE)"
+                null -> "SCANNING..."
+            }
+            c.drawText(subLbl, w * 0.5f, h - pad - unit * 0.020f, bannerP)
 
-        drawCircleActionBtn(c, jumpCx, jumpCy, jumpR, "JUMP", pressed = jumpHeld, active = false, iconType = 0)
-        drawCircleActionBtn(c, duckCx, duckCy, duckR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1)
-        drawCircleActionBtn(c, runCx, runCy, runR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
-        drawCircleActionBtn(c, camoCx, camoCy, camoR, if (player.isCamouflaged) "BLENDED" else "BLEND", pressed = camoHeld, active = player.camoAmount > 0.2f, iconType = 4)
-        drawCircleActionBtn(c, useCx, useCy, useR, "USE", pressed = useHeld, active = false, iconType = 2)
+            drawCircleActionBtn(c, linkBackCx, linkBackCy, linkBackR, "BACK", pressed = false, active = false, iconType = 1)
+            when (t) {
+                is LinkTarget.Device -> {
+                    if (t.dev.canUnlock) {
+                        drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "UNLOCK", pressed = false, active = true, iconType = 2, activeColor = Color.rgb(66, 232, 148))
+                    } else {
+                        drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "LURE", pressed = false, active = t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252))
+                    }
+                    if (t.dev.canUnlock) {
+                        drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "LURE", pressed = false, active = t.dev.lureCooldown <= 0f, iconType = 6, activeColor = Color.rgb(92, 226, 252))
+                    }
+                    val pwrLbl = if (t.dev.poweredOff) "PWR ON" else "SHUT OFF"
+                    drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, pwrLbl, pressed = false, active = t.dev.poweredOff, iconType = 7, activeColor = Color.rgb(122, 198, 220))
+                    drawCircleActionBtn(c, linkAct3Cx, linkAct3Cy, linkAct3R, if (t.dev.overheating) "ARMED!" else "EXPLODE", pressed = false, active = t.dev.canExplode || t.dev.overheating, iconType = 8, activeColor = Color.rgb(252, 96, 52))
+                }
+                is LinkTarget.Robot -> {
+                    drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "BECOME", pressed = false, active = true, iconType = 9, activeColor = Color.rgb(64, 240, 206))
+                    drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "LURE", pressed = false, active = true, iconType = 6, activeColor = Color.rgb(92, 226, 252))
+                    drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, "SHUT OFF", pressed = false, active = false, iconType = 7, activeColor = Color.rgb(122, 198, 220))
+                    drawCircleActionBtn(c, linkAct3Cx, linkAct3Cy, linkAct3R, if (t.robot.overheating) "ARMED!" else "EXPLODE", pressed = false, active = true, iconType = 8, activeColor = Color.rgb(252, 96, 52))
+                }
+                is LinkTarget.Outlet -> {
+                    val nearAny = level.outlets.any { hypot(player.x - it.x, (player.y - 32f) - it.y) <= 130f }
+                    drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, if (nearAny) "WARP" else "NO SRC", pressed = false, active = nearAny, iconType = 10, activeColor = Color.rgb(96, 224, 255))
+                }
+                null -> {}
+            }
+        } else if (controlMode == ControlMode.ROBOT_POSSESS) {
+            val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - linkAct1Cx, it.y - linkAct1Cy) <= linkAct1R * 1.25f } ||
+                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || rTriggerHeld
+            val bannerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(230, 88, 248, 210)
+                textAlign = Paint.Align.CENTER; textSize = unit * 0.023f; letterSpacing = 0.20f; typeface = stencilType
+            }
+            c.drawText("PILOTING VOLT-MK3 — DON'T GET SEEN ATTACKING", w * 0.5f, h - pad - unit * 0.020f, bannerP)
+            drawCircleActionBtn(c, linkBackCx, linkBackCy, linkBackR, "BACK", pressed = false, active = false, iconType = 1)
+            drawCircleActionBtn(c, linkAct1Cx, linkAct1Cy, linkAct1R, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
+            drawCircleActionBtn(c, linkAct2Cx, linkAct2Cy, linkAct2R, "BLOW UP", pressed = false, active = true, iconType = 8, activeColor = Color.rgb(252, 96, 52))
+            drawCircleActionBtn(c, linkAct4Cx, linkAct4Cy, linkAct4R, "ZAP", pressed = false, active = true, iconType = 10, activeColor = Color.rgb(72, 232, 255))
+        } else {
+            val nearOutlet = level.outlets.any { it.isNear(player.x, player.y) }
+            val jumpHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - jumpCx, it.y - jumpCy) <= jumpR * 1.15f }
+            val useHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - useCx, it.y - useCy) <= useR * 1.15f }
+            val camoHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - camoCx, it.y - camoCy) <= camoR * 1.15f } || input.camoHeld
+            val runHeld = activeTouches.any { (pid, it) -> pid != joyPointerId && hypot(it.x - runCx, it.y - runCy) <= runR * 1.25f } ||
+                KeyEvent.KEYCODE_SHIFT_LEFT in keysDown || KeyEvent.KEYCODE_BUTTON_R1 in keysDown || rTriggerHeld
+
+            drawCircleActionBtn(c, jumpCx, jumpCy, jumpR, "JUMP", pressed = jumpHeld, active = false, iconType = 0)
+            drawCircleActionBtn(c, duckCx, duckCy, duckR, if (crouchToggled) "DUCKED" else "DUCK", pressed = false, active = crouchToggled, iconType = 1)
+            drawCircleActionBtn(c, runCx, runCy, runR, "RUN", pressed = runHeld, active = runHeld, iconType = 5, activeColor = Color.rgb(245, 166, 62))
+            drawCircleActionBtn(c, camoCx, camoCy, camoR, if (player.isCamouflaged) "BLENDED" else "BLEND", pressed = camoHeld, active = player.camoAmount > 0.2f, iconType = 4)
+            drawCircleActionBtn(c, linkBtnCx, linkBtnCy, linkBtnR, "LINK", pressed = false, active = false, iconType = 9, activeColor = Color.rgb(92, 226, 252))
+            drawCircleActionBtn(c, useCx, useCy, useR, if (nearOutlet) "WARP" else "USE", pressed = useHeld, active = nearOutlet, iconType = if (nearOutlet) 10 else 2, activeColor = Color.rgb(96, 228, 255))
+        }
 
         // --- TOP-RIGHT PAUSE ---
         drawCircleActionBtn(c, pauseCx, pauseCy, pauseR, "II", pressed = false, active = false, iconType = -1)
@@ -1194,6 +2231,52 @@ class UnseenGLSurfaceView(
                 }
                 c.drawPath(p, iconP)
             }
+            6 -> {
+                // Acoustic lure wave rings
+                val oy = cy - r * 0.16f
+                c.drawCircle(cx, oy, r * 0.06f, iconP)
+                c.drawCircle(cx, oy, r * 0.16f, iconP)
+                c.drawCircle(cx, oy, r * 0.26f, iconP)
+            }
+            7 -> {
+                // Power toggle symbol
+                val oy = cy - r * 0.16f
+                val rr = r * 0.19f
+                c.drawArc(RectF(cx - rr, oy - rr, cx + rr, oy + rr), -50f, 280f, false, iconP)
+                c.drawLine(cx, oy - rr * 1.15f, cx, oy - rr * 0.05f, iconP)
+            }
+            8 -> {
+                // Overheat / Explode starburst
+                val oy = cy - r * 0.16f
+                for (i in 0 until 6) {
+                    val a = i * (Math.PI.toFloat() / 3f)
+                    c.drawLine(cx + cos(a) * r * 0.08f, oy + sin(a) * r * 0.08f, cx + cos(a) * r * 0.26f, oy + sin(a) * r * 0.26f, iconP)
+                }
+            }
+            9 -> {
+                // Neural Link wave icon (NOT chanting orbs!)
+                val oy = cy - r * 0.16f
+                c.drawPath(Path().apply {
+                    moveTo(cx - r * 0.28f, oy)
+                    quadTo(cx - r * 0.14f, oy - r * 0.24f, cx, oy)
+                    quadTo(cx + r * 0.14f, oy + r * 0.24f, cx + r * 0.28f, oy)
+                }, iconP)
+                c.drawCircle(cx - r * 0.28f, oy, r * 0.05f, iconP)
+                c.drawCircle(cx + r * 0.28f, oy, r * 0.05f, iconP)
+            }
+            10 -> {
+                // High-voltage lightning bolt (ZAP / WARP)
+                val oy = cy - r * 0.16f
+                c.drawPath(Path().apply {
+                    moveTo(cx + r * 0.06f, oy - r * 0.26f)
+                    lineTo(cx - r * 0.16f, oy + r * 0.02f)
+                    lineTo(cx + r * 0.02f, oy + r * 0.02f)
+                    lineTo(cx - r * 0.08f, oy + r * 0.26f)
+                    lineTo(cx + r * 0.18f, oy - r * 0.04f)
+                    lineTo(cx, oy - r * 0.04f)
+                    close()
+                }, iconP)
+            }
         }
 
         val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1259,8 +2342,12 @@ class UnseenGLSurfaceView(
         // Right-side hold buttons (strictly ignore the thumbpad pointer!)
         for ((pid, pt) in activeTouches) {
             if (pid == joyPointerId) continue
-            if (hypot(pt.x - runCx, pt.y - runCy) <= runR * 1.25f) input.run = true
-            if (hypot(pt.x - camoCx, pt.y - camoCy) <= camoR * 1.15f) input.camoHeld = true
+            if (controlMode == ControlMode.ROBOT_POSSESS) {
+                if (hypot(pt.x - linkAct1Cx, pt.y - linkAct1Cy) <= linkAct1R * 1.25f) input.run = true
+            } else if (controlMode == ControlMode.ALIEN) {
+                if (hypot(pt.x - runCx, pt.y - runCy) <= runR * 1.25f) input.run = true
+                if (hypot(pt.x - camoCx, pt.y - camoCy) <= camoR * 1.15f) input.camoHeld = true
+            }
         }
         input.moveX = input.moveX.coerceIn(-1f, 1f)
         input.moveY = input.moveY.coerceIn(-1f, 1f)
@@ -1272,6 +2359,7 @@ class UnseenGLSurfaceView(
         checkpointX = level.startX; checkpointY = level.startY
         saveCheckpoint(checkpointX, checkpointY)
         crouchToggled = false
+        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f; chapterFade = 0f
@@ -1284,6 +2372,7 @@ class UnseenGLSurfaceView(
         audio.stopDogSounds()
         level.rebuild()
         crouchToggled = false
+        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f; chapterFade = 0f
@@ -1295,6 +2384,7 @@ class UnseenGLSurfaceView(
         audio.stopDogSounds()
         level.rebuild()
         crouchToggled = false
+        controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f
@@ -1488,13 +2578,78 @@ class UnseenGLSurfaceView(
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 activeTouches[id] = PointF(x, y)
+                val hitPause = hypot(x - pauseCx, y - pauseCy) <= pauseR * 1.40f
+                if (hitPause) {
+                    selectedMenuIdx = 0; joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; screenMode = ScreenMode.PAUSED
+                    return
+                }
+
+                // --- DEVICE LINK TOUCH CONTROLS ---
+                if (controlMode == ControlMode.DEVICE_LINK) {
+                    val hitBack = hypot(x - linkBackCx, y - linkBackCy) <= linkBackR * 1.18f
+                    val hitAct4 = hypot(x - linkAct4Cx, y - linkAct4Cy) <= linkAct4R * 1.15f
+                    val hitAct3 = hypot(x - linkAct3Cx, y - linkAct3Cy) <= linkAct3R * 1.15f
+                    val hitAct2 = hypot(x - linkAct2Cx, y - linkAct2Cy) <= linkAct2R * 1.15f
+                    val hitAct1 = hypot(x - linkAct1Cx, y - linkAct1Cy) <= linkAct1R * 1.15f
+                    val hitRightBtn = hitBack || hitAct4 || hitAct3 || hitAct2 || hitAct1
+                    val claimedJoy = !hitRightBtn && joyPointerId == -1 && hypot(x - joyBaseCx, y - joyBaseCy) <= joyOuterR * 1.48f
+                    if (claimedJoy) { joyPointerId = id; updateTouchJoystick(x, y) }
+                    val t = currentLinkTarget()
+                    val dummySounds = mutableListOf<SoundEvent>()
+                    when {
+                        hitBack -> exitLinkMode()
+                        hitAct4 -> triggerLinkPrimaryAction(dummySounds)
+                        hitAct3 -> triggerLinkOverheat()
+                        hitAct2 -> triggerLinkTogglePower()
+                        hitAct1 && (t is LinkTarget.Robot || (t is LinkTarget.Device && t.dev.canUnlock)) -> triggerLinkLure()
+                        !claimedJoy && !hitRightBtn -> {
+                            // Tap directly on any reachable device, robot, or outlet on screen to snap camera to it!
+                            val scale = screenH / viewH
+                            val wx = camX + x / scale
+                            val wy = camY + y / scale
+                            val hitIdx = linkTargets.indices.minByOrNull { hypot(linkTargets[it].x - wx, linkTargets[it].y - wy) }
+                            if (hitIdx != null && hypot(linkTargets[hitIdx].x - wx, linkTargets[hitIdx].y - wy) <= 78f) {
+                                linkIdx = hitIdx
+                                audio.playSfx("switch_throw", 0.35f, 0f, 1.55f)
+                            }
+                        }
+                    }
+                    return
+                }
+
+                // --- ROBOT POSSESS TOUCH CONTROLS ---
+                if (controlMode == ControlMode.ROBOT_POSSESS) {
+                    val hitBack = hypot(x - linkBackCx, y - linkBackCy) <= linkBackR * 1.18f
+                    val hitZap = hypot(x - linkAct4Cx, y - linkAct4Cy) <= linkAct4R * 1.15f
+                    val hitBlow = hypot(x - linkAct2Cx, y - linkAct2Cy) <= linkAct2R * 1.15f
+                    val hitRun = hypot(x - linkAct1Cx, y - linkAct1Cy) <= linkAct1R * 1.25f
+                    val hitRightBtn = hitBack || hitZap || hitBlow || hitRun
+                    val claimedJoy = !hitRightBtn && joyPointerId == -1 && hypot(x - joyBaseCx, y - joyBaseCy) <= joyOuterR * 1.48f
+                    if (claimedJoy) { joyPointerId = id; updateTouchJoystick(x, y) }
+                    if (hitBack) ejectFromRobot(destroyed = false)
+                    if (hitZap) input.interactPressed = true
+                    if (hitBlow) {
+                        possessedRobot?.let { vr ->
+                            if (!vr.overheating && !vr.isDead) {
+                                vr.overheating = true; vr.overheatTimer = 0f
+                                audio.playSfx("overheat_warn", 0.92f)
+                                showToast("SELF-DESTRUCT ARMED!")
+                            }
+                        }
+                    }
+                    return
+                }
+
+                if (controlMode == ControlMode.OUTLET_WARP) return
+
+                // --- NORMAL ALIEN TOUCH CONTROLS ---
                 val hitJump = hypot(x - jumpCx, y - jumpCy) <= jumpR * 1.15f
                 val hitDuck = hypot(x - duckCx, y - duckCy) <= duckR * 1.15f
                 val hitRun = hypot(x - runCx, y - runCy) <= runR * 1.25f
                 val hitUse = hypot(x - useCx, y - useCy) <= useR * 1.15f
                 val hitCamo = hypot(x - camoCx, y - camoCy) <= camoR * 1.15f
-                val hitPause = hypot(x - pauseCx, y - pauseCy) <= pauseR * 1.40f
-                val hitRightBtn = hitJump || hitDuck || hitRun || hitUse || hitCamo || hitPause
+                val hitLink = hypot(x - linkBtnCx, y - linkBtnCy) <= linkBtnR * 1.18f
+                val hitRightBtn = hitJump || hitDuck || hitRun || hitUse || hitCamo || hitLink
                 val claimedJoy = !hitRightBtn && joyPointerId == -1 && hypot(x - joyBaseCx, y - joyBaseCy) <= joyOuterR * 1.48f
                 if (claimedJoy) {
                     joyPointerId = id
@@ -1505,7 +2660,7 @@ class UnseenGLSurfaceView(
                 if (hitDuck) crouchToggled = !crouchToggled
                 if (hitRun) crouchToggled = false // hold RUN stands up cleanly (ceiling still blocks inside vents!)
                 if (hitUse) input.interactPressed = true
-                if (hitPause) { selectedMenuIdx = 0; joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; screenMode = ScreenMode.PAUSED }
+                if (hitLink) enterLinkMode()
 
                 if (!onHud) {
                     val nowMs = System.currentTimeMillis()
@@ -1613,7 +2768,8 @@ class UnseenGLSurfaceView(
         val code = event.keyCode
         val handledCodes = setOf(
             KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S,
-            KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4,
             KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_ESCAPE,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
@@ -1643,12 +2799,30 @@ class UnseenGLSurfaceView(
                     return@queueEvent
                 }
                 when (code) {
+                    KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_BUTTON_Y -> {
+                        if (controlMode == ControlMode.ALIEN) enterLinkMode()
+                        else if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) exitLinkMode()
+                    }
+                    KeyEvent.KEYCODE_1 -> if (controlMode == ControlMode.DEVICE_LINK) triggerLinkTogglePower()
+                    KeyEvent.KEYCODE_2 -> if (controlMode == ControlMode.DEVICE_LINK) triggerLinkLure()
+                    KeyEvent.KEYCODE_3 -> {
+                        if (controlMode == ControlMode.DEVICE_LINK) triggerLinkOverheat()
+                        else if (controlMode == ControlMode.ROBOT_POSSESS) possessedRobot?.let { vr ->
+                            if (!vr.overheating && !vr.isDead) { vr.overheating = true; vr.overheatTimer = 0f; audio.playSfx("overheat_warn", 0.92f) }
+                        }
+                    }
+                    KeyEvent.KEYCODE_4 -> if (controlMode == ControlMode.DEVICE_LINK) triggerLinkPrimaryAction(mutableListOf())
                     KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_BUTTON_A -> input.jumpPressed = true
-                    KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBL -> crouchToggled = !crouchToggled
+                    KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBL -> {
+                        if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) exitLinkMode()
+                        else crouchToggled = !crouchToggled
+                    }
                     KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_BUTTON_R1 -> crouchToggled = false
                     KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BUTTON_X -> input.interactPressed = true
-                    KeyEvent.KEYCODE_BUTTON_Y -> if (strobeEnabled) manualStrobeTimer = 0.55f
-                    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ESCAPE -> { selectedMenuIdx = 0; screenMode = ScreenMode.PAUSED }
+                    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ESCAPE -> {
+                        if (controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS) exitLinkMode()
+                        else { selectedMenuIdx = 0; screenMode = ScreenMode.PAUSED }
+                    }
                 }
             } else if (action == KeyEvent.ACTION_UP) {
                 keysDown -= code

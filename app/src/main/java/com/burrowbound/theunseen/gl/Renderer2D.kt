@@ -308,7 +308,8 @@ class Renderer2D(context: Context) {
         ambientG: Float = 0.155f,
         ambientB: Float = 0.180f,
         lightning: Float = 0f,
-        closeCall: Float = 0f
+        closeCall: Float = 0f,
+        linkMix: Float = 0f
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, screenW, screenH)
@@ -327,6 +328,7 @@ class Renderer2D(context: Context) {
         compositeShader.setFloat("uStrobeLevel", strobeLevel)
         compositeShader.setFloat("uLightning", lightning)
         compositeShader.setFloat("uCloseCall", closeCall)
+        compositeShader.setFloat("uLinkMix", linkMix)
         compositeShader.setFloat("uTime", timeSec)
         compositeShader.setFloat("uBrightness", brightness)
         compositeShader.setFloat("uDanger", danger)

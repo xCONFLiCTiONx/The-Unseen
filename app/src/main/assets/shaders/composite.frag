@@ -18,6 +18,7 @@ uniform float uTime;
 uniform float uBrightness;
 uniform float uDanger;
 uniform float uFade;
+uniform float uLinkMix;      // Bio-electric device link focus overlay (0..1)
 
 out vec4 oFrag;
 
@@ -145,6 +146,18 @@ void main() {
     // Close-call adrenaline flash when dodging a K9 lunge or slamming a blast door!
     if (uCloseCall > 0.01) {
         lit += vec3(0.14, 0.18, 0.22) * uCloseCall * (1.0 - vig * 0.5);
+    }
+
+    // Subtle bio-electric neural link focus grade (cool slate-cyan edge framing + delicate scanlines)
+    if (uLinkMix > 0.01) {
+        float linkLum = luma(lit);
+        vec3 linkTone = mix(vec3(linkLum) * vec3(0.76, 0.96, 1.08), lit * vec3(0.84, 1.04, 1.12), 0.58);
+        lit = mix(lit, linkTone, uLinkMix * 0.72);
+        float scan = 0.5 + 0.5 * sin(vUv.y * uResolution.y * 1.15 + uTime * 7.5);
+        lit *= 1.0 - scan * 0.045 * uLinkMix;
+        float rimDist = smoothstep(0.16, 0.58, r2);
+        float pulse = 0.85 + 0.15 * sin(uTime * 4.2);
+        lit += vec3(0.06, 0.34, 0.44) * rimDist * uLinkMix * pulse * 0.55;
     }
 
     lit *= (1.0 - clamp(uFade, 0.0, 1.0));

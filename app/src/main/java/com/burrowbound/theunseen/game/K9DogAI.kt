@@ -42,6 +42,7 @@ class K9DogAI(
     var released: Boolean = (initialState != DogState.KENNEL_WAIT)
     var closeCallTriggered: Boolean = false
     var leapCooldown: Float = 0f
+    var isDead: Boolean = false
     var maxChaseSpeed: Float = 264f
     var minChaseSpeed: Float = 210f
     var lowBlockerMaxX: Float = -9999f     // Optional crouch-duct X range where hound skids underneath!
@@ -82,8 +83,14 @@ class K9DogAI(
         else -> distanceAttenuation(dist, MAX_AUDIBLE_DIST)
     }
 
+    fun kill() {
+        if (isDead) return
+        isDead = true
+        beacon.enabled = false
+    }
+
     fun unleash(audio: AudioEngine, playerX: Float, playerY: Float = y) {
-        if (released) return
+        if (released || isDead) return
         released = true
         state = DogState.ALERT_BARK
         stateTimer = 0.34f
@@ -98,7 +105,7 @@ class K9DogAI(
     }
 
     fun hearSound(ev: SoundEvent, audio: AudioEngine, playerX: Float, playerY: Float = y) {
-        if (state == DogState.KENNEL_WAIT || state == DogState.DOOR_BLOCKED) return
+        if (isDead || state == DogState.KENNEL_WAIT || state == DogState.DOOR_BLOCKED) return
         val d = hypot(ev.x - x, ev.y - y)
         if (d <= ev.radius * 1.15f && state == DogState.PATROL) {
             facing = if (ev.x >= x) 1f else -1f
@@ -119,6 +126,7 @@ class K9DogAI(
     }
 
     fun alertFromBackup(targetX: Float) {
+        if (isDead) return
         if (state == DogState.PATROL) {
             facing = if (targetX >= x) 1f else -1f
             state = DogState.CHASE
@@ -136,6 +144,10 @@ class K9DogAI(
         onCloseCall: (Float, Float) -> Unit,
         onDoorSlamImpact: (Float, Float) -> Unit
     ) {
+        if (isDead) {
+            beacon.enabled = false
+            return
+        }
         animTime += dt
         barkCooldown = max(0f, barkCooldown - dt)
         growlCooldown = max(0f, growlCooldown - dt)
@@ -407,6 +419,22 @@ class K9DogAI(
         val uv = animator.currentUvRect()
         val drawW = 104f
         val drawH = 78f
+        if (isDead) {
+            renderer.drawContactShadow(x, y + 3f, 82f, 12f, alpha = 0.40f)
+            renderer.drawSprite(
+                tex = tex,
+                x = x - drawW * 0.5f,
+                y = y - drawH * 0.55f + 12f,
+                w = drawW,
+                h = drawH,
+                u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
+                flipX = facing < 0f,
+                tintR = 0.30f, tintG = 0.28f, tintB = 0.30f, tintA = 0.88f,
+                emissiveScale = 0.04f,
+                angleRad = if (facing >= 0f) -2.9f else 2.9f
+            )
+            return
+        }
         renderer.drawContactShadow(x, y + 2f, 76f, 14f, alpha = 0.46f)
         val chasing = state == DogState.CHASE || state == DogState.LEAP_LUNGE || state == DogState.ALERT_BARK || state == DogState.DOOR_BLOCKED
         renderer.drawSprite(

@@ -28,7 +28,7 @@ data class LightSource(
     var g: Float = 0.91f,
     var b: Float = 0.94f,
     val zHeight: Float = 85f,
-    val canDetectPlayer: Boolean = true,
+    var canDetectPlayer: Boolean = true,
     val swayAmp: Float = 0f,
     val swaySpeed: Float = 1.1f
 ) {
@@ -233,6 +233,7 @@ data class SecurityDoor(
     val h: Float = 148f,
     var isOpen: Boolean = false,
     var openProgress: Float = 0f,
+    var locked: Boolean = true,
     val slamCloseOnPassX: Float = -9999f, // When player crosses this X, door slams shut fast behind heels!
     var hasSlammed: Boolean = false,
     val closeSpeed: Float = 3.2f
@@ -241,6 +242,56 @@ data class SecurityDoor(
         val currentH = h * (1f - openProgress)
         return Rect2D(x, y, w, currentH, blocksLight = !isOpen || openProgress < 0.7f)
     }
+}
+
+enum class DeviceKind {
+    RELAY_BEACON,
+    DOOR_LOCK,
+    CAMERA,
+    DRONE,
+    BREAKER
+}
+
+data class ControllableDevice(
+    val id: String,
+    val label: String,
+    val kind: DeviceKind,
+    var x: Float,
+    var y: Float,
+    val targetLightIds: List<String> = emptyList(),
+    val targetCameraIds: List<String> = emptyList(),
+    val targetDroneIds: List<String> = emptyList(),
+    val targetLaserIds: List<String> = emptyList(),
+    val targetDoorIds: List<String> = emptyList(),
+    val switchId: String? = null,
+    val mountedProp: Boolean = false,
+    var poweredOff: Boolean = false,
+    var exploded: Boolean = false,
+    var overheating: Boolean = false,
+    var overheatTimer: Float = 0f,
+    val overheatDuration: Float = 1.25f,
+    var lureCooldown: Float = 0f,
+    var lureRingTimer: Float = 0f,
+    var unlockDone: Boolean = false,
+    var smokeCooldown: Float = 0f
+) {
+    val canUnlock: Boolean get() = targetDoorIds.isNotEmpty() && !unlockDone && !exploded
+    val canShutdown: Boolean get() = !exploded && (kind != DeviceKind.DOOR_LOCK || targetLightIds.isNotEmpty() || targetLaserIds.isNotEmpty())
+    val canLure: Boolean get() = !exploded && !overheating
+    val canExplode: Boolean get() = !exploded && !overheating
+}
+
+data class ElectricalOutlet(
+    val id: String,
+    val label: String,
+    val circuit: String,
+    val x: Float,
+    val y: Float,
+    val floorY: Float,
+    var flashTimer: Float = 0f
+) {
+    fun isNear(px: Float, py: Float): Boolean =
+        hypot(px - x, (py - 32f) - y) <= 74f
 }
 
 data class PushableCrate(

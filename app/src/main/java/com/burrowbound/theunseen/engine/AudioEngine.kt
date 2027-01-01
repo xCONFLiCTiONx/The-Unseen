@@ -78,7 +78,9 @@ class AudioEngine(private val context: Context) {
         DRIP_ECHO, ALARM_DISTANT, SWITCH_THROW, DOOR_HYDRAULIC,
         ALERT_STING, CAPTURE_DEATH, CRATE_SCRAPE,
         ALIEN_LAND, ALIEN_CRAWL, ALIEN_STEP, SOLDIER_RADIO, SOLDIER_BOOT,
-        CAMO_ON, GUNSHOT, DOOR_SLAM, FENCE_RATTLE, ELECTRIC_ARC
+        CAMO_ON, GUNSHOT, DOOR_SLAM, FENCE_RATTLE, ELECTRIC_ARC,
+        LINK_ENTER, LINK_EXIT, LURE_PING, OVERHEAT_WARN, EXPLOSION,
+        WARP_ZIP, UNLOCK_CHIME, ROBOT_STEP
     }
 
     init {
@@ -418,6 +420,14 @@ class AudioEngine(private val context: Context) {
             "door_slam" -> SfxType.DOOR_SLAM
             "fence_rattle" -> SfxType.FENCE_RATTLE
             "electric_arc" -> SfxType.ELECTRIC_ARC
+            "link_enter" -> SfxType.LINK_ENTER
+            "link_exit" -> SfxType.LINK_EXIT
+            "lure_ping" -> SfxType.LURE_PING
+            "overheat_warn" -> SfxType.OVERHEAT_WARN
+            "explosion" -> SfxType.EXPLOSION
+            "warp_zip" -> SfxType.WARP_ZIP
+            "unlock_chime" -> SfxType.UNLOCK_CHIME
+            "robot_step" -> SfxType.ROBOT_STEP
             else -> return
         }
         if (sfxQueue.size < 24) {
@@ -566,6 +576,14 @@ class AudioEngine(private val context: Context) {
                     SfxType.DOOR_SLAM -> 0.68f
                     SfxType.FENCE_RATTLE -> 0.34f
                     SfxType.ELECTRIC_ARC -> 0.42f
+                    SfxType.LINK_ENTER -> 0.38f
+                    SfxType.LINK_EXIT -> 0.28f
+                    SfxType.LURE_PING -> 0.55f
+                    SfxType.OVERHEAT_WARN -> 1.15f
+                    SfxType.EXPLOSION -> 1.15f
+                    SfxType.WARP_ZIP -> 0.46f
+                    SfxType.UNLOCK_CHIME -> 0.36f
+                    SfxType.ROBOT_STEP -> 0.14f
                 }
             }
 
@@ -721,7 +739,8 @@ class AudioEngine(private val context: Context) {
                     sfxL += vl
                     sfxR += vr
                     // Send cavern-echoed SFX into delay line
-                    if (v.type == SfxType.DRIP_ECHO || v.type == SfxType.ALARM_DISTANT || v.type == SfxType.ALERT_STING || v.type == SfxType.GUNSHOT) {
+                    if (v.type == SfxType.DRIP_ECHO || v.type == SfxType.ALARM_DISTANT || v.type == SfxType.ALERT_STING ||
+                        v.type == SfxType.GUNSHOT || v.type == SfxType.EXPLOSION || v.type == SfxType.LURE_PING) {
                         sendL += vl * 0.65f
                         sendR += vr * 0.65f
                     }
@@ -881,6 +900,67 @@ class AudioEngine(private val context: Context) {
                 val buzz = sin(u * 140f) * 0.5f + 0.5f
                 v.phase = (v.phase + (380f + buzz * 240f) * v.rate * invSr) % 1f
                 (white * 0.45f + sin(v.phase * twoPi) * 0.38f) * exp(-u * 5.2f) * 0.78f
+            }
+            SfxType.LINK_ENTER -> {
+                // Deep bio-electric neural lock-on harmonic sweep
+                val freq = (220f + u * 440f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                v.phase2 = (v.phase2 + (freq * 1.498f) * invSr) % 1f
+                val env = sin(u * Math.PI.toFloat()).pow(0.65f)
+                (sin(v.phase * twoPi) * 0.45f + sin(v.phase2 * twoPi) * 0.30f) * env * 0.52f
+            }
+            SfxType.LINK_EXIT -> {
+                // Soft descending disconnect shimmer
+                val freq = (540f - u * 310f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                sin(v.phase * twoPi) * (1f - u) * 0.38f
+            }
+            SfxType.LURE_PING -> {
+                // Sharp repeating industrial sonar/speaker chirp that lures enemies!
+                val pulse = if ((u < 0.30f) || (u in 0.42f..0.72f)) 1f else 0.15f
+                val freq = (980f + sin(u * 26f) * 140f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                (sin(v.phase * twoPi) * 0.65f + sin(v.phase * twoPi * 2f) * 0.25f) * pulse * exp(-u * 1.8f) * 0.58f
+            }
+            SfxType.OVERHEAT_WARN -> {
+                // Escalating thermal capacitor whine + rapid warning clicks
+                val freq = (280f + u * u * 1120f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                val tick = if (sin(u * u * 62f) > 0.4f) 1.0f else 0.35f
+                (sin(v.phase * twoPi) * 0.42f + white * 0.18f * u) * tick * (0.35f + 0.65f * u) * 0.62f
+            }
+            SfxType.EXPLOSION -> {
+                // Massive industrial detonation sub-boom + crackling shrapnel tail
+                val freq = (95f * exp(-u * 4.2f) + 28f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                val boom = tanh((sin(v.phase * twoPi) * 3.4f).toDouble()).toFloat() * exp(-u * 2.8f) * 0.92f
+                val crack = white * exp(-u * 10f) * 0.72f
+                v.lpState += (white - v.lpState) * 0.08f
+                val rumble = v.lpState * exp(-u * 2.2f) * 0.68f
+                (boom + crack + rumble) * 0.95f
+            }
+            SfxType.WARP_ZIP -> {
+                // Blazing high-voltage plasma travel sweep
+                val freq = (190f + sin(u * Math.PI.toFloat()) * 1150f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                val env = sin(u * Math.PI.toFloat()).pow(0.7f)
+                (sin(v.phase * twoPi) * 0.48f + white * 0.36f) * env * 0.62f
+            }
+            SfxType.UNLOCK_CHIME -> {
+                // Crisp double industrial green-light confirmation beep + latch clunk
+                val freq = if (u < 0.48f) 660f * v.rate else 880f * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                val env = if (u < 0.48f) sin((u / 0.48f) * Math.PI.toFloat()) else sin(((u - 0.48f) / 0.52f) * Math.PI.toFloat())
+                val latch = white * exp(-u * 28f) * 0.32f
+                sin(v.phase * twoPi) * env * 0.46f + latch
+            }
+            SfxType.ROBOT_STEP -> {
+                // Servo hydraulic whir + metallic magnetic footstep clink
+                val freq = (150f - u * 70f) * v.rate
+                v.phase = (v.phase + freq * invSr) % 1f
+                val servo = sin(v.phase * twoPi * 2.2f) * exp(-u * 12f) * 0.24f
+                val clink = white * exp(-u * 22f) * 0.28f
+                servo + clink
             }
         }
     }

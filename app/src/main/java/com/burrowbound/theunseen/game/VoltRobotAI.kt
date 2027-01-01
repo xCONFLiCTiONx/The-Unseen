@@ -1,0 +1,444 @@
+package com.burrowbound.theunseen.game
+
+import com.burrowbound.theunseen.engine.*
+import com.burrowbound.theunseen.gl.Renderer2D
+import com.burrowbound.theunseen.gl.SpriteSheetMeta
+import com.burrowbound.theunseen.gl.TexturePair
+import kotlin.math.*
+
+/**
+ * AREA 1051 — VOLT-MK3 Arc Patrol Automaton ("Volt Robot").
+ * Patrols corridors back and forth and electrocutes intruders instead of shooting.
+ * Can be taken over via bio-electric link: move around in disguise past enemies,
+ * electrocute other enemies, or overheat/self-destruct. If another enemy witnesses
+ * the possessed robot attacking, they destroy the robot and eject the alien safely!
+ */
+class VoltRobotAI(
+    val id: String,
+    val patrolMinX: Float,
+    val patrolMaxX: Float,
+    var x: Float,
+    val y: Float,
+    initialFacing: Float,
+    sheetMeta: SpriteSheetMeta
+) {
+    var facing: Float = initialFacing
+    var state: SoldierState = SoldierState.PATROL
+    var suspicion: Float = 0f
+    var stateTimer: Float = 0f
+    var investigateX: Float = x
+    var animTime: Float = 0f
+
+    var isDead: Boolean = false
+    var isPossessed: Boolean = false
+    var rogueExposedTimer: Float = 0f // >0 right after attacking while possessed -> witnesses kill it!
+    var rebootTimer: Float = 0f       // Brief safe reboot after player disconnects
+    var zapCooldown: Float = 0f
+    var zapAnimTimer: Float = 0f
+    var overheating: Boolean = false
+    var overheatTimer: Float = 0f
+    val overheatDuration: Float = 1.15f
+
+    private var aimTimer: Float = 0.42f
+    private var flashSweepAngle: Float = 0f
+    val animator = SpriteAnimator(sheetMeta)
+
+    val headlamp = LightSource(
+        id = "volt_lamp_$id",
+        x = x,
+        y = y - 110f,
+        angleRad = if (facing > 0f) 0.14f else Math.PI.toFloat() - 0.14f,
+        coneHalfAngleRad = 0.36f,
+        range = 390f,
+        intensity = 1.15f,
+        type = LightType.CONE_FLASHLIGHT,
+        r = 0.56f, g = 0.88f, b = 1.0f,
+        zHeight = 96f
+    )
+
+    fun muzzleX(): Float = x + facing * 48f
+    fun muzzleY(): Float = y - 82f
+    fun centerX(): Float = x
+    fun centerY(): Float = y - 68f
+
+    fun destroy(audio: AudioEngine? = null) {
+        if (isDead) return
+        isDead = true
+        isPossessed = false
+        overheating = false
+        rogueExposedTimer = 0f
+        headlamp.enabled = false
+        animator.play("short_circuit")
+        audio?.playSfx("electric_arc", 0.90f)
+    }
+
+    fun startReboot() {
+        isPossessed = false
+        rogueExposedTimer = 0f
+        overheating = false
+        overheatTimer = 0f
+        rebootTimer = 2.6f
+        suspicion = 0f
+        state = SoldierState.IDLE
+        stateTimer = 2.6f
+    }
+
+    fun triggerRogueZap(): Boolean {
+        if (isDead || zapCooldown > 0f) return false
+        zapCooldown = 0.48f
+        zapAnimTimer = 0.30f
+        rogueExposedTimer = 1.9f
+        animator.play("electrocute")
+        return true
+    }
+
+    fun hearSound(ev: SoundEvent) {
+        if (isDead || isPossessed || rebootTimer > 0f) return
+        val d = hypot(ev.x - x, ev.y - y)
+        if (d <= ev.radius && state != SoldierState.ALERT) {
+            investigateX = ev.x.coerceIn(patrolMinX - 280f, patrolMaxX + 280f)
+            suspicion = min(1f, suspicion + ev.intensity * 0.60f)
+            facing = if (investigateX >= x) 1f else -1f
+            state = SoldierState.INVESTIGATE
+            stateTimer = 5.5f
+        }
+    }
+
+    fun alertFromRadio(targetX: Float) {
+        if (isDead || isPossessed || rebootTimer > 0f) return
+        if (state != SoldierState.ALERT) {
+            investigateX = targetX.coerceIn(patrolMinX - 280f, patrolMaxX + 280f)
+            state = SoldierState.INVESTIGATE
+            stateTimer = 6.0f
+            suspicion = max(suspicion, 0.55f)
+        }
+    }
+
+    fun checkWitnessRogueRobot(
+        rogue: VoltRobotAI,
+        solids: List<Rect2D>,
+        audio: AudioEngine,
+        onKillRogue: (Float, Float, VoltRobotAI) -> Unit
+    ): Boolean {
+        if (isDead || isPossessed || rebootTimer > 0f || rogue.id == id || rogue.isDead) return false
+        if (rogue.rogueExposedTimer <= 0f) return false
+        val eyeX = x + facing * 14f
+        val eyeY = y - 108f
+        val dx = rogue.centerX() - eyeX
+        val dy = rogue.centerY() - eyeY
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -30f
+        if ((dist < 500f && inFront) || dist < 175f) {
+            if (Raycast2D.hasLineOfSight(eyeX, eyeY, rogue.centerX(), rogue.centerY(), solids)) {
+                facing = if (dx >= 0f) 1f else -1f
+                animator.play("electrocute")
+                audio.playSfx("alert_sting", 0.72f)
+                onKillRogue(muzzleX(), muzzleY(), rogue)
+                return true
+            }
+        }
+        return false
+    }
+
+    fun updatePossessed(
+        dt: Float,
+        moveX: Float,
+        runHeld: Boolean,
+        solids: List<Rect2D>,
+        audio: AudioEngine
+    ) {
+        animTime += dt
+        zapCooldown = max(0f, zapCooldown - dt)
+        zapAnimTimer = max(0f, zapAnimTimer - dt)
+        if (rogueExposedTimer > 0f) rogueExposedTimer = max(0f, rogueExposedTimer - dt)
+
+        if (isDead) {
+            headlamp.enabled = false
+            animator.play("short_circuit")
+            animator.update(dt)
+            return
+        }
+
+        val speed = if (runHeld) 216f else 132f
+        val moving = abs(moveX) > 0.10f
+        if (moving) {
+            facing = if (moveX > 0f) 1f else -1f
+            val nx = x + moveX * speed * dt
+            val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
+            if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                x = nx
+            }
+        }
+
+        val clip = when {
+            zapAnimTimer > 0f -> "electrocute"
+            moving && runHeld -> "alert_run"
+            moving -> "patrol_walk"
+            else -> "idle_scan"
+        }
+        animator.play(clip)
+        if (animator.update(dt) && moving) {
+            audio.playSfx("robot_step", 0.42f, 0f, if (runHeld) 1.15f else 0.96f)
+        }
+
+        headlamp.enabled = true
+        headlamp.canDetectPlayer = false
+        headlamp.r = 0.24f
+        headlamp.g = 0.98f
+        headlamp.b = 0.82f
+        headlamp.intensity = if (zapAnimTimer > 0f) 1.6f else 1.05f
+        updateHeadlamp(dt)
+    }
+
+    fun updateAI(
+        dt: Float,
+        player: AlienPlayer,
+        solids: List<Rect2D>,
+        audio: AudioEngine,
+        onRadioBackup: (Float) -> Unit,
+        onZapPlayer: (Float, Float, Float, Float) -> Unit
+    ) {
+        animTime += dt
+        zapCooldown = max(0f, zapCooldown - dt)
+        zapAnimTimer = max(0f, zapAnimTimer - dt)
+        if (rogueExposedTimer > 0f) rogueExposedTimer = max(0f, rogueExposedTimer - dt)
+
+        if (isDead) {
+            headlamp.enabled = false
+            animator.play("short_circuit")
+            animator.update(dt)
+            return
+        }
+
+        if (rebootTimer > 0f) {
+            rebootTimer = max(0f, rebootTimer - dt)
+            headlamp.enabled = false
+            animator.play("idle_scan")
+            animator.update(dt * 0.35f)
+            return
+        }
+
+        headlamp.enabled = true
+        headlamp.canDetectPlayer = true
+        val eyeX = x + facing * 14f
+        val eyeY = y - 108f
+        val dx = player.centerX() - eyeX
+        val dy = player.centerY() - eyeY
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -26f
+        val tooClose = dist < 88f && abs(dy) < 92f
+        var seesPlayer = false
+
+        // Note: while player is in Device Link / possessing another device, alien stays motionless;
+        // Volt Robot only hunts visible unhidden alien bodies.
+        if (!player.isDead && !player.isCaptured && !player.isCamouflaged && ((dist < 420f && inFront) || tooClose)) {
+            val hasLOS = Raycast2D.hasLineOfSight(eyeX, eyeY, player.centerX(), player.centerY(), solids)
+            if (hasLOS) {
+                val postureMult = when {
+                    player.isHidden -> 0.0f
+                    player.y <= y - 85f && player.isCrouching -> 0.25f
+                    player.y <= y - 85f -> 0.55f
+                    player.isCrouching -> 0.72f
+                    else -> 1.0f
+                }
+                val proximityVis = when {
+                    tooClose -> 1.0f
+                    dist < 185f -> 0.85f
+                    dist < 300f -> 0.52f
+                    else -> 0.28f
+                }
+                val effVis = max(player.visibility, proximityVis) * postureMult
+                val distFactor = (1f - dist / 420f).coerceIn(0f, 1f)
+                val detectRate = effVis * (0.78f + 2.4f * distFactor)
+                if (effVis > 0.12f && detectRate > 0.12f) {
+                    seesPlayer = true
+                    facing = if (dx >= 0f) 1f else -1f
+                    suspicion = min(1f, suspicion + detectRate * dt * 2.5f)
+                    investigateX = player.x
+                    if (suspicion >= 0.72f) {
+                        if (state != SoldierState.ALERT) {
+                            audio.playSfx("alert_sting", 0.85f)
+                            audio.playSfx("electric_arc", 0.42f, ((x - player.x) / 420f).coerceIn(-1f, 1f), 1.35f)
+                            onRadioBackup(player.x)
+                            aimTimer = 0.42f
+                        }
+                        state = SoldierState.ALERT
+                        stateTimer = 5.5f
+                    } else if (suspicion >= 0.25f && state != SoldierState.ALERT) {
+                        state = SoldierState.INVESTIGATE
+                        stateTimer = 4.8f
+                    }
+                }
+            }
+        }
+        if (!seesPlayer) suspicion = max(0f, suspicion - dt * 0.22f)
+
+        var moveSpeed = 0f
+        when (state) {
+            SoldierState.IDLE -> {
+                stateTimer -= dt
+                if (stateTimer <= 0f) {
+                    facing = -facing
+                    state = SoldierState.PATROL
+                }
+            }
+            SoldierState.PATROL -> {
+                moveSpeed = 76f
+                val nx = x + facing * moveSpeed * dt
+                val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
+                if (solids.any { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                    facing = -facing
+                    state = SoldierState.IDLE
+                    stateTimer = 1.4f
+                } else {
+                    x = nx
+                    if (x >= patrolMaxX) { x = patrolMaxX; state = SoldierState.IDLE; stateTimer = 1.8f }
+                    else if (x <= patrolMinX) { x = patrolMinX; state = SoldierState.IDLE; stateTimer = 1.8f }
+                }
+            }
+            SoldierState.SUSPICIOUS -> {
+                stateTimer -= dt
+                if (stateTimer <= 0f) { state = SoldierState.INVESTIGATE; stateTimer = 4.5f }
+            }
+            SoldierState.INVESTIGATE -> {
+                val delta = investigateX - x
+                if (abs(delta) > 22f) {
+                    facing = if (delta > 0f) 1f else -1f
+                    moveSpeed = 104f
+                    val nx = x + facing * moveSpeed * dt
+                    val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
+                    if (solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                        x = nx
+                    } else {
+                        state = SoldierState.SEARCH; stateTimer = 2.6f
+                    }
+                } else {
+                    state = SoldierState.SEARCH; stateTimer = 3.6f
+                }
+            }
+            SoldierState.SEARCH -> {
+                stateTimer -= dt
+                if (stateTimer <= 0f) state = SoldierState.PATROL
+            }
+            SoldierState.ALERT -> {
+                val delta = player.x - x
+                facing = if (delta >= 0f) 1f else -1f
+                moveSpeed = 178f
+                val nx = x + facing * moveSpeed * dt
+                val bodyCheck = Rect2D(nx - 22f, y - 122f, 44f, 118f, blocksLight = false)
+                if (abs(delta) > 85f && solids.none { !it.isOneWay && it.overlaps(bodyCheck) }) {
+                    x = nx
+                }
+                if (seesPlayer && !player.isDead && !player.isCaptured && dist < 340f) {
+                    aimTimer -= dt
+                    if (aimTimer <= 0f) {
+                        zapAnimTimer = 0.34f
+                        onZapPlayer(muzzleX(), muzzleY(), player.centerX(), player.centerY())
+                        aimTimer = 0.95f
+                    }
+                    stateTimer = 4.2f
+                } else {
+                    aimTimer = 0.42f
+                    stateTimer -= dt
+                    if (stateTimer <= 0f) { state = SoldierState.SEARCH; stateTimer = 3.2f }
+                }
+            }
+        }
+
+        val clip = when {
+            zapAnimTimer > 0f -> "electrocute"
+            state == SoldierState.ALERT -> "alert_run"
+            state == SoldierState.PATROL || state == SoldierState.INVESTIGATE -> "patrol_walk"
+            state == SoldierState.SUSPICIOUS || state == SoldierState.SEARCH -> "suspicious"
+            else -> "idle_scan"
+        }
+        animator.play(clip)
+        if (animator.update(dt) && moveSpeed > 10f) {
+            val dToPlayer = abs(player.x - x)
+            if (dToPlayer < 760f) {
+                val gain = ((1f - dToPlayer / 760f) * 0.65f).coerceIn(0.05f, 0.65f)
+                val pan = ((x - player.x) / 420f).coerceIn(-1f, 1f)
+                audio.playSfx("robot_step", gain, pan, if (state == SoldierState.ALERT) 1.18f else 0.96f)
+            }
+        }
+
+        // Headlamp shifts electric-cyan -> amber -> intense arc-white-red on alert!
+        when (state) {
+            SoldierState.ALERT -> { headlamp.r = 1.0f; headlamp.g = 0.38f; headlamp.b = 0.24f; headlamp.intensity = 1.4f }
+            SoldierState.SUSPICIOUS, SoldierState.INVESTIGATE, SoldierState.SEARCH -> {
+                headlamp.r = 1.0f; headlamp.g = 0.78f; headlamp.b = 0.32f; headlamp.intensity = 1.25f
+            }
+            else -> { headlamp.r = 0.56f; headlamp.g = 0.88f; headlamp.b = 1.0f; headlamp.intensity = 1.15f }
+        }
+        updateHeadlamp(dt)
+    }
+
+    private fun updateHeadlamp(dt: Float) {
+        val baseAngle = if (facing > 0f) 0.14f else Math.PI.toFloat() - 0.14f
+        val sweep = when {
+            isPossessed -> 0f
+            state == SoldierState.SEARCH || state == SoldierState.SUSPICIOUS -> sin(animTime * 2.6f) * 0.30f
+            state == SoldierState.IDLE -> sin(animTime * 1.2f) * 0.20f
+            else -> sin(animTime * 3.4f) * 0.04f
+        }
+        flashSweepAngle += (baseAngle + sweep - flashSweepAngle) * min(1f, dt * 8f + 0.16f)
+        headlamp.x = x + facing * 28f
+        headlamp.y = y - 108f
+        headlamp.angleRad = flashSweepAngle
+    }
+
+    fun render(renderer: Renderer2D, tex: TexturePair, timeSec: Float) {
+        val uv = animator.currentUvRect()
+        val drawW = 114f
+        val drawH = 142f
+        renderer.drawContactShadow(x, y + 2f, 70f, 15f, alpha = 0.50f)
+
+        val jitterX = if (overheating) sin(timeSec * 65f) * 3.2f else 0f
+        val tr = when {
+            isDead -> 0.34f
+            overheating -> 1.35f
+            rebootTimer > 0f -> 0.65f
+            else -> 1.0f
+        }
+        val tg = when {
+            isDead -> 0.34f
+            overheating -> 0.68f
+            rebootTimer > 0f -> 0.72f
+            else -> 1.0f
+        }
+        val tb = when {
+            isDead -> 0.38f
+            overheating -> 0.42f
+            rebootTimer > 0f -> 0.78f
+            else -> 1.0f
+        }
+        val (oR, oG, oB, oA) = when {
+            isDead -> arrayOf(0.20f, 0.22f, 0.24f, 0.12f)
+            isPossessed -> arrayOf(0.18f, 0.96f, 0.86f, 0.68f)
+            overheating -> arrayOf(1.0f, 0.36f, 0.16f, 0.72f)
+            state == SoldierState.ALERT -> arrayOf(1.0f, 0.32f, 0.22f, 0.58f)
+            else -> arrayOf(0.32f, 0.84f, 1.0f, 0.36f)
+        }
+        val emScale = when {
+            isDead -> 0.10f
+            isPossessed -> 1.95f + 0.35f * sin(timeSec * 6f)
+            overheating -> 2.1f
+            rebootTimer > 0f -> 0.32f + 0.25f * sin(timeSec * 14f)
+            state == SoldierState.ALERT -> 1.85f
+            else -> 1.30f
+        }
+
+        renderer.drawSprite(
+            tex = tex,
+            x = x - drawW * 0.5f + jitterX,
+            y = y - drawH + 15.1f,
+            w = drawW,
+            h = drawH,
+            u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
+            flipX = facing < 0f,
+            tintR = tr, tintG = tg, tintB = tb,
+            outlineR = oR, outlineG = oG, outlineB = oB, outlineA = oA,
+            emissiveScale = emScale
+        )
+    }
+}

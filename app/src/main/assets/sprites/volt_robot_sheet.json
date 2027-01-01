@@ -1,0 +1,57 @@
+{
+  "frameWidth": 256,
+  "frameHeight": 320,
+  "cols": 8,
+  "rows": 4,
+  "emissive": "sprites/volt_robot_emissive.png",
+  "clips": {
+    "idle_scan": {
+      "start": 0,
+      "count": 6,
+      "fps": 6,
+      "loop": true,
+      "footFrames": []
+    },
+    "patrol_walk": {
+      "start": 6,
+      "count": 8,
+      "fps": 10,
+      "loop": true,
+      "footFrames": [
+        2,
+        6
+      ]
+    },
+    "suspicious": {
+      "start": 14,
+      "count": 6,
+      "fps": 8,
+      "loop": true,
+      "footFrames": []
+    },
+    "alert_run": {
+      "start": 20,
+      "count": 6,
+      "fps": 12,
+      "loop": true,
+      "footFrames": [
+        1,
+        4
+      ]
+    },
+    "electrocute": {
+      "start": 26,
+      "count": 3,
+      "fps": 10,
+      "loop": false,
+      "footFrames": []
+    },
+    "short_circuit": {
+      "start": 29,
+      "count": 3,
+      "fps": 6,
+      "loop": false,
+      "footFrames": []
+    }
+  }
+}

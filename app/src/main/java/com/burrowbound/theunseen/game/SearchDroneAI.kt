@@ -26,6 +26,7 @@ class SearchDroneAI(
     var facing: Float = initialFacing
     var detectProgress: Float = 0f
     var isLocking: Boolean = false
+    var destroyed: Boolean = false
     private var phase: Float = phaseOffset
     private var stunCooldown: Float = 0f
     val animator = SpriteAnimator(sheetMeta)
@@ -44,6 +45,25 @@ class SearchDroneAI(
         canDetectPlayer = false
     )
 
+    fun checkWitnessRogueRobot(
+        rogue: VoltRobotAI,
+        solids: List<Rect2D>,
+        audio: AudioEngine,
+        onZapRogue: (Float, Float, VoltRobotAI) -> Unit
+    ): Boolean {
+        if (!enabled || destroyed || rogue.isDead || rogue.rogueExposedTimer <= 0f) return false
+        val spotX = x + facing * 14f
+        val spotY = y + 18f
+        val dist = hypot(rogue.centerX() - spotX, rogue.centerY() - spotY)
+        if (dist < 460f && Raycast2D.hasLineOfSight(spotX, spotY, rogue.centerX(), rogue.centerY(), solids)) {
+            facing = if (rogue.x >= x) 1f else -1f
+            audio.playSfx("alert_sting", 0.78f)
+            onZapRogue(spotX, spotY, rogue)
+            return true
+        }
+        return false
+    }
+
     fun update(
         dt: Float,
         player: AlienPlayer,
@@ -52,8 +72,8 @@ class SearchDroneAI(
         onAlertBackup: (Float) -> Unit,
         onZapPlayer: (Float, Float, Float, Float) -> Unit
     ) {
-        light.enabled = enabled
-        if (!enabled) {
+        light.enabled = enabled && !destroyed
+        if (!enabled || destroyed) {
             detectProgress = 0f
             isLocking = false
             return
@@ -123,7 +143,7 @@ class SearchDroneAI(
     }
 
     fun render(renderer: Renderer2D, tex: TexturePair) {
-        if (!enabled) return
+        if (destroyed) return
         val uv = animator.currentUvRect()
         val drawW = 112f
         val drawH = 84f
@@ -135,11 +155,14 @@ class SearchDroneAI(
             h = drawH,
             u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
             flipX = facing < 0f,
-            outlineR = if (isLocking) 1.0f else 0.55f,
-            outlineG = if (isLocking) 0.25f else 0.82f,
-            outlineB = if (isLocking) 0.20f else 0.96f,
-            outlineA = if (isLocking) 0.52f else 0.28f,
-            emissiveScale = if (isLocking) 1.85f else 1.25f
+            tintR = if (!enabled) 0.55f else 1.0f,
+            tintG = if (!enabled) 0.58f else 1.0f,
+            tintB = if (!enabled) 0.62f else 1.0f,
+            outlineR = if (!enabled) 0.25f else if (isLocking) 1.0f else 0.55f,
+            outlineG = if (!enabled) 0.28f else if (isLocking) 0.25f else 0.82f,
+            outlineB = if (!enabled) 0.30f else if (isLocking) 0.20f else 0.96f,
+            outlineA = if (!enabled) 0.14f else if (isLocking) 0.52f else 0.28f,
+            emissiveScale = if (!enabled) 0.08f else if (isLocking) 1.85f else 1.25f
         )
     }
 }

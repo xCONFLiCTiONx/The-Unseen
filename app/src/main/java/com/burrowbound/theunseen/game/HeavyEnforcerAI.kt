@@ -26,6 +26,7 @@ class HeavyEnforcerAI(
     var stateTimer: Float = 0f
     var investigateX: Float = x
     var animTime: Float = 0f
+    var isDead: Boolean = false
     private var chargeTimer: Float = 0.65f
     val animator = SpriteAnimator(sheetMeta)
 
@@ -42,7 +43,38 @@ class HeavyEnforcerAI(
         zHeight = 105f
     )
 
+    fun kill() {
+        if (isDead) return
+        isDead = true
+        floodlight.enabled = false
+    }
+
+    fun checkWitnessRogueRobot(
+        rogue: VoltRobotAI,
+        solids: List<Rect2D>,
+        audio: AudioEngine,
+        onArcRogue: (Float, Float, VoltRobotAI) -> Unit
+    ): Boolean {
+        if (isDead || rogue.isDead || rogue.rogueExposedTimer <= 0f) return false
+        val eyeX = x + facing * 14f
+        val eyeY = y - 150f
+        val dx = rogue.centerX() - eyeX
+        val dy = rogue.centerY() - eyeY
+        val dist = hypot(dx, dy)
+        val inFront = dx * facing > -24f
+        if ((dist < 510f && inFront) || dist < 180f) {
+            if (Raycast2D.hasLineOfSight(eyeX, eyeY, rogue.centerX(), rogue.centerY(), solids)) {
+                facing = if (dx >= 0f) 1f else -1f
+                audio.playSfx("alert_sting", 0.80f)
+                onArcRogue(x + facing * 48f, y - 108f, rogue)
+                return true
+            }
+        }
+        return false
+    }
+
     fun hearSound(ev: SoundEvent) {
+        if (isDead) return
         val d = hypot(ev.x - x, ev.y - y)
         if (d <= ev.radius * 1.1f && state != SoldierState.ALERT) {
             investigateX = ev.x.coerceIn(patrolMinX - 180f, patrolMaxX + 180f)
@@ -54,6 +86,7 @@ class HeavyEnforcerAI(
     }
 
     fun alertFromRadio(targetX: Float) {
+        if (isDead) return
         if (state != SoldierState.ALERT) {
             investigateX = targetX.coerceIn(patrolMinX - 200f, patrolMaxX + 200f)
             state = SoldierState.INVESTIGATE
@@ -71,6 +104,11 @@ class HeavyEnforcerAI(
         onArcFire: (Float, Float, Float, Float) -> Unit,
         onCapture: () -> Unit
     ) {
+        if (isDead) {
+            floodlight.enabled = false
+            return
+        }
+        floodlight.enabled = true
         animTime += dt
         val eyeX = x + facing * 14f
         val eyeY = y - 150f
@@ -197,6 +235,22 @@ class HeavyEnforcerAI(
         val uv = animator.currentUvRect()
         val drawW = 144f
         val drawH = 192f
+        if (isDead) {
+            renderer.drawContactShadow(x, y + 4f, 145f, 18f, alpha = 0.45f)
+            renderer.drawSprite(
+                tex = tex,
+                x = x - drawW * 0.5f,
+                y = y - drawH * 0.52f + 18f,
+                w = drawW,
+                h = drawH,
+                u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3],
+                flipX = facing < 0f,
+                tintR = 0.28f, tintG = 0.28f, tintB = 0.32f, tintA = 0.90f,
+                emissiveScale = 0.05f,
+                angleRad = if (facing >= 0f) -1.48f else 1.48f
+            )
+            return
+        }
         renderer.drawContactShadow(x, y + 2f, 88f, 18f, alpha = 0.56f)
         val isAlert = state == SoldierState.ALERT
         renderer.drawSprite(
