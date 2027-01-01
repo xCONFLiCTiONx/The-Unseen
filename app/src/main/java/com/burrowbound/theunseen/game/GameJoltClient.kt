@@ -18,9 +18,10 @@ import java.util.concurrent.Executors
  * Supports:
  * - User Authentication (/users/auth/)
  * - Active Sessions (/sessions/open/, /sessions/ping/, /sessions/close/)
- * - Milestone Trophies (/trophies/add/) — strictly milestone-only, offline-queued
+ * - Milestone Trophies (/trophies/add-achieved/) — strictly milestone-only, offline-queued
  * - Multiple Scoreboards (/scores/add/) for Specimens Rescued, Enemies Neutralized, Ghost Performance
- * - Cloud Data Storage (/data-store/set/, /data-store/fetch/) for personal progress restore
+ * - Auto-resolution of Score Table IDs (/scores/tables/) and Trophy IDs (/trophies/) when omitted from BuildConfig
+ * - Cloud Data Storage (/data-store/set/, /data-store/) for personal progress restore
  *
  * SECURITY (Public Repo Rules):
  * Zero secrets are hardcoded in source. Game ID, Private Key, Score Table IDs, and Trophy IDs
@@ -40,9 +41,13 @@ class GameJoltClient(
         private const val PING_INTERVAL_SEC = 30f
     }
 
-    // Developer dashboard config (build-time only from gitignored gamejolt.local.properties)
-    val gameId: String get() = BuildConfig.GJ_GAME_ID
-    private val privateKey: String get() = BuildConfig.GJ_PRIVATE_KEY
+    // Developer dashboard config: BuildConfig first (from gitignored gamejolt.local.properties),
+    // falling back to previously saved local prefs so existing signed-in installs keep syncing
+    // without ever exposing developer fields in the end-user UI.
+    val gameId: String
+        get() = BuildConfig.GJ_GAME_ID.ifBlank { prefs.getString("game_id", "")?.trim().orEmpty() }
+    private val privateKey: String
+        get() = BuildConfig.GJ_PRIVATE_KEY.ifBlank { prefs.getString("private_key", "")?.trim().orEmpty() }
 
     // Player credentials (entered in-game by each player)
     var username: String
@@ -53,14 +58,29 @@ class GameJoltClient(
         get() = prefs.getString("user_token", "") ?: ""
         set(v) = prefs.edit().putString("user_token", v.trim()).apply()
 
-    // 3 Scoreboard table IDs (build-time only)
-    private val tableRescuedId: String get() = BuildConfig.GJ_TABLE_RESCUED
-    private val tableNeutralizedId: String get() = BuildConfig.GJ_TABLE_NEUTRALIZED
-    private val tableGhostId: String get() = BuildConfig.GJ_TABLE_GHOST
+    // Cached dynamic lookups from Game Jolt API when optional IDs are not set in BuildConfig or prefs
+    @Volatile private var resolvedTableRescuedId: String = ""
+    @Volatile private var resolvedTableNeutralizedId: String = ""
+    @Volatile private var resolvedTableGhostId: String = ""
+    private val resolvedTrophyIds = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    // Trophy ID mapping (local id -> Game Jolt dashboard trophy_id, build-time only)
+    // 3 Scoreboard table IDs (BuildConfig first, saved local prefs second, dynamic API lookup fallback)
+    private val tableRescuedId: String
+        get() = BuildConfig.GJ_TABLE_RESCUED
+            .ifBlank { prefs.getString("table_rescued", "")?.trim().orEmpty() }
+            .ifBlank { resolvedTableRescuedId }
+    private val tableNeutralizedId: String
+        get() = BuildConfig.GJ_TABLE_NEUTRALIZED
+            .ifBlank { prefs.getString("table_neutralized", "")?.trim().orEmpty() }
+            .ifBlank { resolvedTableNeutralizedId }
+    private val tableGhostId: String
+        get() = BuildConfig.GJ_TABLE_GHOST
+            .ifBlank { prefs.getString("table_ghost", "")?.trim().orEmpty() }
+            .ifBlank { resolvedTableGhostId }
+
+    // Trophy ID mapping (local id -> Game Jolt dashboard trophy_id: BuildConfig, saved prefs, dynamic lookup)
     private fun trophyApiId(localId: String): String {
-        return when (localId) {
+        val buildId = when (localId) {
             "first_contact" -> BuildConfig.GJ_TROPHY_FIRST_CONTACT
             "liberator" -> BuildConfig.GJ_TROPHY_LIBERATOR
             "species_guardian" -> BuildConfig.GJ_TROPHY_SPECIES_GUARDIAN
@@ -70,6 +90,9 @@ class GameJoltClient(
             "machine_whisperer" -> BuildConfig.GJ_TROPHY_MACHINE_WHISPERER
             else -> ""
         }
+        return buildId
+            .ifBlank { prefs.getString("trophy_$localId", "")?.trim().orEmpty() }
+            .ifBlank { resolvedTrophyIds[localId].orEmpty() }
     }
 
     val isAppConfigured: Boolean get() = gameId.isNotBlank() && privateKey.isNotBlank()
@@ -161,13 +184,14 @@ class GameJoltClient(
             refreshStatusLabel()
             return
         }
-        val apiId = trophyApiId(def.id)
-        if (apiId.isBlank()) return
         executor.execute {
             if (!isOnline()) return@execute
+            if (trophyApiId(def.id).isBlank()) resolveDashboardIdsIfNeeded()
+            val targetId = trophyApiId(def.id)
+            if (targetId.isBlank()) return@execute
             val resp = signedGet(
-                "/trophies/add/",
-                mapOf("username" to username, "user_token" to userToken, "trophy_id" to apiId)
+                "/trophies/add-achieved/",
+                mapOf("username" to username, "user_token" to userToken, "trophy_id" to targetId)
             )
             if (isSuccess(resp)) {
                 progression.markTrophySynced(def.id)
@@ -214,6 +238,9 @@ class GameJoltClient(
                     if (isSuccess(openResp)) sessionOpen = true
                 }
 
+                // 2b. Resolve any omitted score table / trophy IDs by name from Game Jolt dashboard
+                resolveDashboardIdsIfNeeded()
+
                 // 3. Restore & union-merge cloud progress (never overwrites newer local rescues!)
                 val fetchResp = signedGet(
                     "/data-store/",
@@ -231,7 +258,7 @@ class GameJoltClient(
                     if (apiId.isBlank()) continue
                     if (localId in progression.pendingTrophySyncIds || !silent) {
                         val tr = signedGet(
-                            "/trophies/add/",
+                            "/trophies/add-achieved/",
                             mapOf("username" to username, "user_token" to userToken, "trophy_id" to apiId)
                         )
                         if (isSuccess(tr)) {
@@ -258,7 +285,7 @@ class GameJoltClient(
 
                 // 6. Save merged personal statistics & unique specimen registry to Cloud Data Store
                 val payload = progression.toCloudJson()
-                signedPost(
+                val saveResp = signedPost(
                     "/data-store/set/",
                     mapOf(
                         "username" to username,
@@ -267,12 +294,15 @@ class GameJoltClient(
                         "data" to payload
                     )
                 )
-
+                val cloudOk = isSuccess(saveResp)
                 val stamp = android.text.format.DateFormat.format("MMM d HH:mm", System.currentTimeMillis()).toString()
-                lastSyncText = stamp
-                prefs.edit().putString("last_sync_text", stamp).apply()
+                if (cloudOk) {
+                    lastSyncText = stamp
+                    prefs.edit().putString("last_sync_text", stamp).apply()
+                }
                 statusText = "CONNECTED AS $username"
-                onDone?.invoke("Synced ($scoresPushed boards, $trophiesPushed trophies, cloud save updated).")
+                val cloudMsg = if (cloudOk) "cloud save updated" else "cloud save failed"
+                onDone?.invoke("Synced ($scoresPushed boards, $trophiesPushed trophies, $cloudMsg).")
             } catch (_: Exception) {
                 statusText = "SYNC ERROR — RETRY LATER"
                 onDone?.invoke("Network error syncing with Game Jolt.")
@@ -308,6 +338,47 @@ class GameJoltClient(
                         "data" to progression.toCloudJson()
                     )
                 )
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun resolveDashboardIdsIfNeeded() {
+        if (tableRescuedId.isBlank() || tableNeutralizedId.isBlank() || tableGhostId.isBlank()) {
+            try {
+                val resp = signedGet("/scores/tables/", emptyMap())
+                val tables = resp?.optJSONArray("tables")
+                if (isSuccess(resp) && tables != null) {
+                    for (i in 0 until tables.length()) {
+                        val t = tables.optJSONObject(i) ?: continue
+                        val id = t.optString("id", "").trim()
+                        val name = t.optString("name", "").trim().lowercase()
+                        if (id.isBlank()) continue
+                        when {
+                            "rescued" in name && tableRescuedId.isBlank() -> resolvedTableRescuedId = id
+                            "neutralized" in name && tableNeutralizedId.isBlank() -> resolvedTableNeutralizedId = id
+                            "ghost" in name && tableGhostId.isBlank() -> resolvedTableGhostId = id
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        val missingTrophies = TrophyCatalog.all.any { trophyApiId(it.id).isBlank() }
+        if (missingTrophies && hasUserCredentials) {
+            try {
+                val resp = signedGet("/trophies/", mapOf("username" to username, "user_token" to userToken))
+                val trophies = resp?.optJSONArray("trophies")
+                if (isSuccess(resp) && trophies != null) {
+                    val byTitle = TrophyCatalog.all.associateBy { it.title.trim().lowercase() }
+                    for (i in 0 until trophies.length()) {
+                        val tr = trophies.optJSONObject(i) ?: continue
+                        val id = tr.optString("id", "").trim()
+                        val title = tr.optString("title", "").trim().lowercase()
+                        val localDef = byTitle[title] ?: continue
+                        if (id.isNotBlank() && trophyApiId(localDef.id).isBlank()) {
+                            resolvedTrophyIds[localDef.id] = id
+                        }
+                    }
+                }
             } catch (_: Exception) {}
         }
     }
