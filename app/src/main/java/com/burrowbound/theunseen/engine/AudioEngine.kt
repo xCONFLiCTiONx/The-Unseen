@@ -56,10 +56,23 @@ class AudioEngine(private val context: Context) {
     // Real CC0 recorded canine vocalizations loaded into low-latency SoundPool!
     private var soundPool: SoundPool? = null
     private val dogBarkIds = mutableListOf<Int>()
+    private val dogClipDurations = mutableMapOf<Int, Float>()
     private var dogFrenzyId = 0
     private var dogSnarlId = 0
     private var dogGrowlId = 0
     @Volatile private var dogSfxLoaded = false
+    @Volatile private var pausedAtNs = 0L
+
+    private class ActiveDogStream(
+        val streamId: Int,
+        val ownerId: String,
+        val effectiveScale: Float,
+        var expireAtNs: Long,
+        var lastLeft: Float,
+        var lastRight: Float
+    )
+
+    private val activeDogStreams = mutableListOf<ActiveDogStream>()
 
     private enum class SfxType {
         DRIP_ECHO, ALARM_DISTANT, SWITCH_THROW, DOOR_HYDRAULIC,
@@ -85,70 +98,149 @@ class AudioEngine(private val context: Context) {
             sp.setOnLoadCompleteListener { _, _, status ->
                 if (status == 0) dogSfxLoaded = true
             }
+            val barkDurations = floatArrayOf(0.365f, 0.363f, 0.390f, 0.480f, 0.480f, 0.670f, 0.390f)
             for (i in 1..7) {
                 try {
                     val afd = context.assets.openFd("sfx/dog_bark_$i.wav")
-                    dogBarkIds += sp.load(afd, 1)
+                    val id = sp.load(afd, 1)
+                    dogBarkIds += id
+                    dogClipDurations[id] = barkDurations[i - 1]
                     afd.close()
                 } catch (_: Exception) {}
             }
             try {
                 val afd = context.assets.openFd("sfx/dog_frenzy.wav")
                 dogFrenzyId = sp.load(afd, 1)
+                dogClipDurations[dogFrenzyId] = 2.039f
                 afd.close()
             } catch (_: Exception) {}
             try {
                 val afd = context.assets.openFd("sfx/dog_snarl.mp3")
                 dogSnarlId = sp.load(afd, 1)
+                dogClipDurations[dogSnarlId] = 1.907f
                 afd.close()
             } catch (_: Exception) {}
             try {
                 val afd = context.assets.openFd("sfx/dog_growl.ogg")
                 dogGrowlId = sp.load(afd, 1)
+                dogClipDurations[dogGrowlId] = 0.608f
                 afd.close()
             } catch (_: Exception) {}
             soundPool = sp
         } catch (_: Exception) {}
     }
 
-    fun playDogBark(gain: Float = 1f, pan: Float = 0f, fierce: Boolean = false) {
-        if (paused || !dogSfxLoaded) return
+    private fun playTrackedDogClip(
+        soundId: Int,
+        gain: Float,
+        pan: Float,
+        priority: Int,
+        rate: Float,
+        clipBaseScale: Float,
+        volumeScale: Float,
+        ownerId: String?
+    ) {
+        if (paused || !dogSfxLoaded || soundId == 0) return
         val sp = soundPool ?: return
+        val effectiveScale = clipBaseScale * volumeScale
+        val vol = (gain * effectiveScale * sfxVolume * masterVolume).coerceIn(0f, 1.0f)
+        if (vol <= 0.001f) return
+        val clampedPan = pan.coerceIn(-1f, 1f)
+        val left = (vol * (1f - clampedPan.coerceAtLeast(0f) * 0.55f)).coerceIn(0f, 1f)
+        val right = (vol * (1f + clampedPan.coerceAtMost(0f) * 0.55f)).coerceIn(0f, 1f)
+        try {
+            val streamId = sp.play(soundId, left, right, priority, 0, rate)
+            if (streamId != 0 && ownerId != null) {
+                val durSec = ((dogClipDurations[soundId] ?: 0.5f) / rate) - 0.02f
+                if (durSec > 0.05f) {
+                    val nowNs = System.nanoTime()
+                    val expireAtNs = nowNs + (durSec * 1_000_000_000f).toLong()
+                    synchronized(activeDogStreams) {
+                        activeDogStreams.removeAll { it.streamId == streamId || nowNs >= it.expireAtNs }
+                        activeDogStreams += ActiveDogStream(streamId, ownerId, effectiveScale, expireAtNs, left, right)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun playDogBark(
+        gain: Float = 1f,
+        pan: Float = 0f,
+        fierce: Boolean = false,
+        ownerId: String? = null,
+        volumeScale: Float = 1f
+    ) {
         if (dogBarkIds.isEmpty()) return
         val useFrenzy = fierce && dogFrenzyId != 0 && rng.nextFloat() < 0.16f
         val id = if (useFrenzy) dogFrenzyId else dogBarkIds[rng.nextInt(dogBarkIds.size)]
-        val vol = (gain * sfxVolume * masterVolume * 0.56f).coerceIn(0f, 1.0f)
-        if (vol <= 0.001f) return
-        val left = (vol * (1f - pan.coerceIn(0f, 1f) * 0.55f)).coerceIn(0f, 1f)
-        val right = (vol * (1f + pan.coerceAtMost(0f) * 0.55f)).coerceIn(0f, 1f)
         val rate = if (fierce) 0.92f + rng.nextFloat() * 0.16f else 0.88f + rng.nextFloat() * 0.14f
-        try {
-            sp.play(id, left, right, 2, 0, rate)
-        } catch (_: Exception) {}
+        playTrackedDogClip(id, gain, pan, priority = 2, rate = rate, clipBaseScale = 0.56f, volumeScale = volumeScale, ownerId = ownerId)
     }
 
-    fun playDogSnarl(gain: Float = 0.8f, pan: Float = 0f) {
-        if (paused || !dogSfxLoaded || dogSnarlId == 0) return
-        val sp = soundPool ?: return
-        val vol = (gain * sfxVolume * masterVolume * 0.24f).coerceIn(0f, 1.0f)
-        if (vol <= 0.001f) return
-        val left = (vol * (1f - pan.coerceIn(0f, 1f) * 0.55f)).coerceIn(0f, 1f)
-        val right = (vol * (1f + pan.coerceAtMost(0f) * 0.55f)).coerceIn(0f, 1f)
-        try {
-            sp.play(dogSnarlId, left, right, 2, 0, 0.92f + rng.nextFloat() * 0.14f)
-        } catch (_: Exception) {}
+    fun playDogSnarl(
+        gain: Float = 0.8f,
+        pan: Float = 0f,
+        ownerId: String? = null,
+        volumeScale: Float = 1f
+    ) {
+        val rate = 0.92f + rng.nextFloat() * 0.14f
+        playTrackedDogClip(dogSnarlId, gain, pan, priority = 2, rate = rate, clipBaseScale = 0.24f, volumeScale = volumeScale, ownerId = ownerId)
     }
 
-    fun playDogGrowl(gain: Float = 0.75f, pan: Float = 0f) {
-        if (paused || !dogSfxLoaded || dogGrowlId == 0) return
+    fun playDogGrowl(
+        gain: Float = 0.75f,
+        pan: Float = 0f,
+        ownerId: String? = null,
+        volumeScale: Float = 1f
+    ) {
+        val rate = 0.86f + rng.nextFloat() * 0.18f
+        playTrackedDogClip(dogGrowlId, gain, pan, priority = 1, rate = rate, clipBaseScale = 0.26f, volumeScale = volumeScale, ownerId = ownerId)
+    }
+
+    fun updateDogSpatial(ownerId: String, gain: Float, pan: Float) {
+        if (paused) return
         val sp = soundPool ?: return
-        val vol = (gain * sfxVolume * masterVolume * 0.26f).coerceIn(0f, 1.0f)
-        if (vol <= 0.001f) return
-        val left = (vol * (1f - pan.coerceIn(0f, 1f) * 0.55f)).coerceIn(0f, 1f)
-        val right = (vol * (1f + pan.coerceAtMost(0f) * 0.55f)).coerceIn(0f, 1f)
-        try {
-            sp.play(dogGrowlId, left, right, 1, 0, 0.86f + rng.nextFloat() * 0.18f)
-        } catch (_: Exception) {}
+        val nowNs = System.nanoTime()
+        val clampedPan = pan.coerceIn(-1f, 1f)
+        val leftFactor = 1f - clampedPan.coerceAtLeast(0f) * 0.55f
+        val rightFactor = 1f + clampedPan.coerceAtMost(0f) * 0.55f
+        val sfxMaster = sfxVolume * masterVolume
+        synchronized(activeDogStreams) {
+            if (activeDogStreams.isEmpty()) return
+            val it = activeDogStreams.iterator()
+            while (it.hasNext()) {
+                val s = it.next()
+                if (nowNs >= s.expireAtNs) {
+                    it.remove()
+                    continue
+                }
+                if (s.ownerId != ownerId) continue
+                val vol = (gain * s.effectiveScale * sfxMaster).coerceIn(0f, 1f)
+                if (vol <= 0.001f) {
+                    try { sp.stop(s.streamId) } catch (_: Exception) {}
+                    it.remove()
+                    continue
+                }
+                val left = (vol * leftFactor).coerceIn(0f, 1f)
+                val right = (vol * rightFactor).coerceIn(0f, 1f)
+                if (abs(left - s.lastLeft) >= 0.005f || abs(right - s.lastRight) >= 0.005f) {
+                    try { sp.setVolume(s.streamId, left, right) } catch (_: Exception) {}
+                    s.lastLeft = left
+                    s.lastRight = right
+                }
+            }
+        }
+    }
+
+    fun stopDogSounds() {
+        val sp = soundPool ?: return
+        synchronized(activeDogStreams) {
+            for (s in activeDogStreams) {
+                try { sp.stop(s.streamId) } catch (_: Exception) {}
+            }
+            activeDogStreams.clear()
+        }
     }
 
     private data class SfxRequest(
@@ -247,7 +339,15 @@ class AudioEngine(private val context: Context) {
 
     @Synchronized
     fun startStems() {
+        val wasPaused = paused
         paused = false
+        if (wasPaused && pausedAtNs != 0L) {
+            val deltaNs = System.nanoTime() - pausedAtNs
+            pausedAtNs = 0L
+            synchronized(activeDogStreams) {
+                for (s in activeDogStreams) s.expireAtNs += deltaNs
+            }
+        }
         requestGameAudioFocus()
         try { soundPool?.autoResume() } catch (_: Exception) {}
         try {
@@ -289,6 +389,9 @@ class AudioEngine(private val context: Context) {
     }
 
     fun pauseAll() {
+        if (!paused) {
+            pausedAtNs = System.nanoTime()
+        }
         paused = true
         try { soundPool?.autoPause() } catch (_: Exception) {}
         try { track?.pause() } catch (_: Exception) {}
@@ -326,6 +429,7 @@ class AudioEngine(private val context: Context) {
     fun release() {
         running = false
         paused = true
+        synchronized(activeDogStreams) { activeDogStreams.clear() }
         try { soundPool?.release() } catch (_: Exception) {}
         soundPool = null
         try { musicPlayer?.release() } catch (_: Exception) {}

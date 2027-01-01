@@ -63,25 +63,58 @@ class K9DogAI(
         canDetectPlayer = false
     )
 
-    fun unleash(audio: AudioEngine, playerX: Float) {
+    companion object {
+        const val MAX_AUDIBLE_DIST = 960f
+        const val KENNEL_MAX_DIST = 660f
+        const val DOOR_BLOCKED_MAX_DIST = 660f
+        const val DOOR_BLOCKED_MUFFLE = 0.65f
+
+        fun distanceAttenuation(dist: Float, maxDist: Float = MAX_AUDIBLE_DIST): Float {
+            if (dist >= maxDist || maxDist <= 0f) return 0f
+            val t = (1f - (dist / maxDist)).coerceIn(0f, 1f)
+            return t * t
+        }
+    }
+
+    private fun audioGain(dist: Float): Float = when (state) {
+        DogState.DOOR_BLOCKED -> distanceAttenuation(dist, DOOR_BLOCKED_MAX_DIST) * DOOR_BLOCKED_MUFFLE
+        DogState.KENNEL_WAIT -> distanceAttenuation(dist, KENNEL_MAX_DIST)
+        else -> distanceAttenuation(dist, MAX_AUDIBLE_DIST)
+    }
+
+    fun unleash(audio: AudioEngine, playerX: Float, playerY: Float = y) {
         if (released) return
         released = true
         state = DogState.ALERT_BARK
         stateTimer = 0.34f
         facing = if (playerX >= x) 1f else -1f
-        val pan = ((x - playerX) / 480f).coerceIn(-1f, 1f)
-        audio.playDogBark(gain = 1.0f, pan = pan, fierce = true)
-        audio.playDogSnarl(gain = 0.72f, pan = pan)
+        val dist = hypot(playerX - x, playerY - y)
+        val g = audioGain(dist)
+        val pan = ((x - playerX) / 520f).coerceIn(-1f, 1f)
+        if (g > 0.001f) {
+            audio.playDogBark(gain = g, pan = pan, fierce = true, ownerId = id)
+            audio.playDogSnarl(gain = g, pan = pan, ownerId = id, volumeScale = 0.72f)
+        }
     }
 
-    fun hearSound(ev: SoundEvent, audio: AudioEngine, playerX: Float) {
+    fun hearSound(ev: SoundEvent, audio: AudioEngine, playerX: Float, playerY: Float = y) {
         if (state == DogState.KENNEL_WAIT || state == DogState.DOOR_BLOCKED) return
         val d = hypot(ev.x - x, ev.y - y)
         if (d <= ev.radius * 1.15f && state == DogState.PATROL) {
             facing = if (ev.x >= x) 1f else -1f
             state = DogState.ALERT_BARK
             stateTimer = 0.40f
-            audio.playDogBark(gain = 0.85f, pan = ((x - playerX) / 480f).coerceIn(-1f, 1f), fierce = false)
+            val dist = hypot(playerX - x, playerY - y)
+            val g = audioGain(dist)
+            if (g > 0.001f) {
+                audio.playDogBark(
+                    gain = g,
+                    pan = ((x - playerX) / 520f).coerceIn(-1f, 1f),
+                    fierce = false,
+                    ownerId = id,
+                    volumeScale = 0.85f
+                )
+            }
         }
     }
 
@@ -112,11 +145,10 @@ class K9DogAI(
         val dy = player.y - y
         val dist = hypot(dx, dy)
         val pan = ((x - player.x) / 520f).coerceIn(-1f, 1f)
-        val distGain = (1f - (dist / 1050f)).coerceIn(0.18f, 1.0f)
 
         // Check leash release trigger for dramatic ambush scenes!
         if (!released && triggerReleaseX > -9000f && player.x >= triggerReleaseX && !player.isDead && !player.isCaptured) {
-            unleash(audio, player.x)
+            unleash(audio, player.x, player.y)
             onAlertPack(player.x)
         }
 
@@ -129,10 +161,13 @@ class K9DogAI(
                 facing = if (dx >= 0f) 1f else -1f
                 if (dist < 420f && growlCooldown <= 0f) {
                     growlCooldown = 2.0f + rng.nextFloat() * 1.4f
-                    if (dist < 260f) {
-                        audio.playDogBark(distGain * 0.78f, pan, fierce = false)
-                    } else {
-                        audio.playDogGrowl(distGain * 0.72f, pan)
+                    val g = audioGain(dist)
+                    if (g > 0.001f) {
+                        if (dist < 260f) {
+                            audio.playDogBark(g, pan, fierce = false, ownerId = id, volumeScale = 0.78f)
+                        } else {
+                            audio.playDogGrowl(g, pan, ownerId = id, volumeScale = 0.72f)
+                        }
                     }
                 }
                 animator.play(if (dist < 280f) "alert_bark" else "idle_growl")
@@ -152,7 +187,8 @@ class K9DogAI(
                     facing = if (dx >= 0f) 1f else -1f
                     state = DogState.ALERT_BARK
                     stateTimer = 0.38f
-                    audio.playDogBark(distGain * 0.98f, pan, fierce = true)
+                    val g = audioGain(dist)
+                    if (g > 0.001f) audio.playDogBark(g, pan, fierce = true, ownerId = id, volumeScale = 0.98f)
                     onAlertPack(player.x)
                 }
                 animator.play("patrol_trot")
@@ -163,7 +199,8 @@ class K9DogAI(
                 facing = if (dx >= 0f) 1f else -1f
                 if (barkCooldown <= 0f) {
                     barkCooldown = 0.36f
-                    audio.playDogBark(distGain, pan, fierce = true)
+                    val g = audioGain(dist)
+                    if (g > 0.001f) audio.playDogBark(g, pan, fierce = true, ownerId = id)
                 }
                 if (stateTimer <= 0f) {
                     state = DogState.CHASE
@@ -179,7 +216,8 @@ class K9DogAI(
                 if (abs(dx) < 130f && player.y < y - 92f) {
                     if (barkCooldown <= 0f) {
                         barkCooldown = 0.42f + rng.nextFloat() * 0.25f
-                        audio.playDogBark(distGain * 1.0f, pan, fierce = true)
+                        val g = audioGain(dist)
+                        if (g > 0.001f) audio.playDogBark(g, pan, fierce = true, ownerId = id)
                     }
                     if (!closeCallTriggered && abs(dx) < 95f) {
                         closeCallTriggered = true
@@ -190,6 +228,8 @@ class K9DogAI(
                     y = min(groundY, y + vy * dt)
                     beacon.x = x; beacon.y = y - 32f
                     animator.update(dt)
+                    val curDist = hypot(player.x - x, player.y - y)
+                    audio.updateDogSpatial(id, audioGain(curDist), ((x - player.x) / 520f).coerceIn(-1f, 1f))
                     return
                 }
 
@@ -217,11 +257,17 @@ class K9DogAI(
                     vx = 0f
                     state = DogState.DOOR_BLOCKED
                     stateTimer = 999f
-                    audio.playDogBark(1.0f, pan, fierce = true)
-                    audio.playDogSnarl(0.85f, pan)
+                    val curDist = hypot(player.x - x, player.y - y)
+                    val curPan = ((x - player.x) / 520f).coerceIn(-1f, 1f)
+                    val g = audioGain(curDist)
+                    if (g > 0.001f) {
+                        audio.playDogBark(g, curPan, fierce = true, ownerId = id)
+                        audio.playDogSnarl(g, curPan, ownerId = id, volumeScale = 0.85f)
+                    }
                     onDoorSlamImpact(x + facing * 18f, y - 34f)
                     if (abs(player.x - x) < 165f) onCloseCall(x, y - 38f)
                     animator.play("skid_snap")
+                    audio.updateDogSpatial(id, g, curPan)
                     return
                 }
 
@@ -238,7 +284,8 @@ class K9DogAI(
                     vx = 0f
                     if (barkCooldown <= 0f) {
                         barkCooldown = 0.44f
-                        audio.playDogBark(distGain, pan, fierce = true)
+                        val g = audioGain(dist)
+                        if (g > 0.001f) audio.playDogBark(g, pan, fierce = true, ownerId = id)
                     }
                     animator.play("skid_snap")
                 } else {
@@ -249,18 +296,22 @@ class K9DogAI(
                         vy = -310f
                         vx = facing * (maxChaseSpeed + 72f)
                         leapCooldown = 2.4f
-                        audio.playDogSnarl(distGain * 0.95f, pan)
-                        audio.playDogBark(distGain * 0.95f, pan, fierce = true)
+                        val g = audioGain(dist)
+                        if (g > 0.001f) {
+                            audio.playDogSnarl(g, pan, ownerId = id, volumeScale = 0.95f)
+                            audio.playDogBark(g, pan, fierce = true, ownerId = id, volumeScale = 0.95f)
+                        }
                         animator.play("leap_lunge")
                     } else {
                         animator.play("sprint_gallop")
                         // Ferocious continuous chasing bark cadence (varied real CC0 barks!)
-                        if (barkCooldown <= 0f && dist < 850f) {
+                        val g = audioGain(dist)
+                        if (barkCooldown <= 0f && g > 0.001f) {
                             barkCooldown = 0.46f + rng.nextFloat() * 0.34f
                             if (rng.nextFloat() < 0.24f) {
-                                audio.playDogSnarl(distGain * 0.85f, pan)
+                                audio.playDogSnarl(g, pan, ownerId = id, volumeScale = 0.85f)
                             } else {
-                                audio.playDogBark(distGain * 0.96f, pan, fierce = true)
+                                audio.playDogBark(g, pan, fierce = true, ownerId = id, volumeScale = 0.96f)
                             }
                         }
                     }
@@ -287,7 +338,8 @@ class K9DogAI(
                     if (hitClosedDoor || hitHardStop) {
                         onDoorSlamImpact(x + facing * 18f, y - 34f)
                     }
-                    audio.playDogBark(distGain, pan, fierce = true)
+                    val g = audioGain(dist)
+                    if (g > 0.001f) audio.playDogBark(g, pan, fierce = true, ownerId = id)
                 } else {
                     x = nextX
                 }
@@ -312,12 +364,13 @@ class K9DogAI(
 
             DogState.DOOR_BLOCKED -> {
                 // Frenetically jumping and barking against the slammed door/gate behind you!
-                if (dist < 760f && barkCooldown <= 0f) {
+                val g = audioGain(dist)
+                if (g > 0.001f && barkCooldown <= 0f) {
                     barkCooldown = 0.52f + rng.nextFloat() * 0.48f
                     if (rng.nextFloat() < 0.28f) {
-                        audio.playDogSnarl(distGain * 0.90f, pan)
+                        audio.playDogSnarl(g, pan, ownerId = id, volumeScale = 0.90f)
                     } else {
-                        audio.playDogBark(distGain * 0.96f, pan, fierce = true)
+                        audio.playDogBark(g, pan, fierce = true, ownerId = id, volumeScale = 0.96f)
                     }
                     if (dist < 420f) onDoorSlamImpact(x + facing * 20f, y - 36f)
                 }
@@ -336,9 +389,14 @@ class K9DogAI(
             }
         }
 
+        val curDist = hypot(player.x - x, player.y - y)
+        val curPan = ((x - player.x) / 520f).coerceIn(-1f, 1f)
+        val curGain = audioGain(curDist)
+        audio.updateDogSpatial(id, curGain, curPan)
+
         val isPaw = animator.update(dt)
-        if (isPaw && (state == DogState.CHASE || state == DogState.PATROL) && dist < 640f) {
-            audio.playSfx("alien_step", distGain * (if (state == DogState.CHASE) 0.44f else 0.18f), pan, 1.48f)
+        if (isPaw && (state == DogState.CHASE || state == DogState.PATROL) && curDist < 640f && curGain > 0.001f) {
+            audio.playSfx("alien_step", curGain * (if (state == DogState.CHASE) 0.44f else 0.18f), curPan, 1.48f)
         }
         beacon.x = x - facing * 12f
         beacon.y = y - 34f

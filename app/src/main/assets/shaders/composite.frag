@@ -50,7 +50,7 @@ vec3 evalLit(vec2 uv) {
     }
 
     // Soft screen-space atmospheric fog lift so silhouettes NEVER crush to dead #000000!
-    vec3 fogBase = uAmbientColor * 0.34;
+    vec3 fogBase = uAmbientColor * 0.26;
     vec3 combined = albedo * (ambient + light * 1.48) + vol * 1.10 + emissive * 1.28 + fogBase * (1.0 - smoothstep(0.0, 0.45, dot(light, vec3(0.333))));
     return combined;
 }
@@ -124,8 +124,8 @@ void main() {
     vec3 highTint   = vec3(1.04, 1.00, 0.96);
     lit *= mix(shadowTint, highTint, smoothstep(0.18, 0.78, lum));
 
-    // Gentle brightness gamma tweak (user setting)
-    float gamma = clamp(1.0 - uBrightness * 0.85, 0.72, 1.28);
+    // Brightness gamma tweak (user setting: -0.50 .. +0.50, 0.0 = default)
+    float gamma = clamp(1.0 - uBrightness * 0.90, 0.55, 1.45);
     lit = pow(max(lit, vec3(0.0)), vec3(gamma));
 
     // Fine 35mm cinema grain

@@ -55,7 +55,7 @@ class UnseenGLSurfaceView(
     private var deathFade = 0f
     private var chapterFade = 0f
     private var dangerLevel = 0f
-    private var brightnessOffset = 0.04f
+    private var brightnessOffset = 0.0f
     private var checkpointX = 210f
     private var checkpointY = 540f
     private var toastMsg = ""
@@ -128,7 +128,7 @@ class UnseenGLSurfaceView(
         audio.masterVolume = prefs.getFloat("vol_master", 0.92f).coerceIn(0f, 1f)
         audio.ambientVolume = prefs.getFloat("vol_ambient", 0.85f).coerceIn(0f, 1f)
         audio.sfxVolume = prefs.getFloat("vol_sfx", 0.96f).coerceIn(0f, 1f)
-        brightnessOffset = prefs.getFloat("brightness", 0.04f).coerceIn(-0.08f, 0.16f)
+        brightnessOffset = prefs.getFloat("brightness_v2", 0.0f).coerceIn(-0.50f, 0.50f)
         strobeEnabled = prefs.getBoolean("strobe_enabled", false)
         checkpointX = prefs.getFloat("cp_x", 210f)
         checkpointY = prefs.getFloat("cp_y", 540f)
@@ -140,7 +140,7 @@ class UnseenGLSurfaceView(
             .putFloat("vol_master", audio.masterVolume)
             .putFloat("vol_ambient", audio.ambientVolume)
             .putFloat("vol_sfx", audio.sfxVolume)
-            .putFloat("brightness", brightnessOffset)
+            .putFloat("brightness_v2", brightnessOffset)
             .putBoolean("strobe_enabled", strobeEnabled)
             .apply()
     }
@@ -275,9 +275,9 @@ class UnseenGLSurfaceView(
 
         // Dynamic indoor slate-teal <-> outdoor moonlit storm-indigo ambient!
         val outBlend = ((cX + viewW * 0.5f - (level.exteriorStartX - 280f)) / 560f).coerceIn(0f, 1f)
-        val ambR = 0.118f + (0.162f - 0.118f) * outBlend
-        val ambG = 0.152f + (0.220f - 0.152f) * outBlend
-        val ambB = 0.184f + (0.285f - 0.184f) * outBlend
+        val ambR = 0.088f + (0.108f - 0.088f) * outBlend
+        val ambG = 0.114f + (0.146f - 0.114f) * outBlend
+        val ambB = 0.140f + (0.192f - 0.140f) * outBlend
 
         // 3. UI + In-World Stencils Overlay -> ACES Filmic Composite to Screen
         drawUiOverlay(cX, cY)
@@ -476,7 +476,7 @@ class UnseenGLSurfaceView(
         // K9 Attack Dogs!
         var anyDogChasing = false
         for (dg in level.dogs) {
-            for (ev in emittedSounds) dg.hearSound(ev, audio, player.x)
+            for (ev in emittedSounds) dg.hearSound(ev, audio, player.x, player.y)
             dg.update(
                 dt, player, solids, level.doors, audio,
                 onAlertPack = { ax ->
@@ -497,8 +497,12 @@ class UnseenGLSurfaceView(
                 },
                 onCloseCall = { cx, cy -> triggerCloseCall(cx, cy) },
                 onDoorSlamImpact = { ix, iy ->
-                    shakeAmt = max(shakeAmt, 7.5f)
-                    audio.playSfx("fence_rattle", 0.80f, ((ix - player.x) / 480f).coerceIn(-1f, 1f))
+                    val d = hypot(ix - player.x, iy - player.y)
+                    val g = K9DogAI.distanceAttenuation(d, K9DogAI.DOOR_BLOCKED_MAX_DIST)
+                    if (g > 0.01f) {
+                        shakeAmt = max(shakeAmt, 7.5f * g)
+                        audio.playSfx("fence_rattle", 0.80f * g, ((ix - player.x) / 480f).coerceIn(-1f, 1f))
+                    }
                     atmosphere.emitImpactSparks(ix, iy, count = 10)
                 }
             )
@@ -1263,6 +1267,7 @@ class UnseenGLSurfaceView(
     }
 
     private fun startNewGame() {
+        audio.stopDogSounds()
         level.rebuild()
         checkpointX = level.startX; checkpointY = level.startY
         saveCheckpoint(checkpointX, checkpointY)
@@ -1276,6 +1281,7 @@ class UnseenGLSurfaceView(
     }
 
     private fun continueGame() {
+        audio.stopDogSounds()
         level.rebuild()
         crouchToggled = false
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
@@ -1286,6 +1292,7 @@ class UnseenGLSurfaceView(
     }
 
     private fun restartAtCheckpoint() {
+        audio.stopDogSounds()
         level.rebuild()
         crouchToggled = false
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
@@ -1373,17 +1380,20 @@ class UnseenGLSurfaceView(
                 0 -> audio.masterVolume
                 1 -> audio.ambientVolume
                 2 -> audio.sfxVolume
-                else -> ((brightnessOffset + 0.08f) / 0.24f).coerceIn(0f, 1f)
+                else -> ((brightnessOffset + 0.50f) / 1.00f).coerceIn(0f, 1f)
             }
             val valTxt = when (i) {
                 0 -> "${(audio.masterVolume * 100).roundToInt()}%"
                 1 -> "${(audio.ambientVolume * 100).roundToInt()}%"
                 2 -> "${(audio.sfxVolume * 100).roundToInt()}%"
-                else -> "${if (brightnessOffset >= 0f) "+" else ""}${(brightnessOffset * 100).roundToInt()}%"
+                else -> {
+                    val pct = (brightnessOffset * 100).roundToInt()
+                    "${if (pct > 0) "+" else ""}$pct%"
+                }
             }
 
             val trackL = r.left + r.width() * 0.44f
-            val trackR = r.right - r.width() * 0.145f
+            val trackR = r.right - r.width() * 0.19f
             val trackH = max(8f, r.height() * 0.14f)
             val cy = r.centerY()
             val knobR = max(11f, r.height() * 0.20f)
@@ -1422,7 +1432,7 @@ class UnseenGLSurfaceView(
                     audio.playSfx("switch_throw", 0.70f)
                 }
             }
-            4 -> brightnessOffset = (-0.08f + f * 0.24f).coerceIn(-0.08f, 0.16f)
+            4 -> brightnessOffset = (-0.50f + f * 1.00f).coerceIn(-0.50f, 0.50f)
         }
         saveSettings()
     }
@@ -1433,7 +1443,7 @@ class UnseenGLSurfaceView(
             1 -> applySettingsSlider(1, ((audio.ambientVolume * 20).roundToInt() + dir) / 20f, false)
             2 -> applySettingsSlider(2, ((audio.sfxVolume * 20).roundToInt() + dir) / 20f, true)
             3 -> { strobeEnabled = !strobeEnabled; saveSettings() }
-            4 -> { brightnessOffset = (brightnessOffset + dir * 0.04f).coerceIn(-0.08f, 0.16f); saveSettings() }
+            4 -> { brightnessOffset = (brightnessOffset + dir * 0.05f).coerceIn(-0.50f, 0.50f); saveSettings() }
         }
     }
 
@@ -1451,7 +1461,7 @@ class UnseenGLSurfaceView(
                                 if (i in setOf(0, 1, 2, 4)) {
                                     settingsDragRow = i
                                     val tL = r.left + r.width() * 0.44f
-                                    val tR = r.right - r.width() * 0.145f
+                                    val tR = r.right - r.width() * 0.19f
                                     applySettingsSlider(i, (x - tL) / max(1f, tR - tL), true)
                                 } else {
                                     activateMenuItem(i)
@@ -1464,7 +1474,7 @@ class UnseenGLSurfaceView(
                         if (settingsDragRow != -1) {
                             val r = settingsRowRect(settingsDragRow, w, h)
                             val tL = r.left + r.width() * 0.44f
-                            val tR = r.right - r.width() * 0.145f
+                            val tR = r.right - r.width() * 0.19f
                             applySettingsSlider(settingsDragRow, (x - tL) / max(1f, tR - tL), true)
                         }
                     }
@@ -1556,7 +1566,7 @@ class UnseenGLSurfaceView(
                 1 -> applySettingsSlider(1, if (audio.ambientVolume >= 0.99f) 0f else audio.ambientVolume + 0.10f, false)
                 2 -> applySettingsSlider(2, if (audio.sfxVolume >= 0.99f) 0f else audio.sfxVolume + 0.10f, true)
                 3 -> { strobeEnabled = !strobeEnabled; saveSettings() }
-                4 -> { brightnessOffset = if (brightnessOffset >= 0.159f) -0.08f else brightnessOffset + 0.04f; saveSettings() }
+                4 -> { brightnessOffset = if (brightnessOffset >= 0.499f) -0.50f else (brightnessOffset + 0.10f).coerceAtMost(0.50f); saveSettings() }
                 5 -> { selectedMenuIdx = 0; settingsDragRow = -1; screenMode = prevMenuMode }
             }
             ScreenMode.CHAPTER_COMPLETE -> { selectedMenuIdx = 0; screenMode = ScreenMode.MAIN_MENU }
