@@ -132,6 +132,21 @@ class UnseenGLSurfaceView(
     private var pendingReplyRobotId: String? = null
     private var pendingReplyTimer = 0f
     private var robotArcTimer = 1.6f
+    private var glitchSpike = 0f
+    private var blackoutMix = 0f
+    private var waveWorldX = 0f
+    private var waveWorldY = 0f
+    private var waveAge = 99f
+    private var waveDuration = 0.65f
+    private var waveStrength = 0f
+    private var waveR = 0.24f
+    private var waveG = 0.90f
+    private var waveB = 1.0f
+    private var possessBoltTimer = 0f
+    private var possessBoltTargetX = 0f
+    private var possessBoltTargetY = 0f
+    private var motionBlurX = 0f
+    private var motionBlurY = 0f
     private var deathFade = 0f
     private var chapterFade = 0f
     private var dangerLevel = 0f
@@ -347,7 +362,8 @@ class UnseenGLSurfaceView(
                 camX = 0f
                 camY = 62f + sin(timeSec * 0.55f) * 3f
             }
-            atmosphere.update(rawDt, timeSec, camX, viewW, player.x, player.y, 0f, level.soldiers)
+            val menuBlackouts = computeBlackoutZones()
+            atmosphere.update(rawDt, timeSec, camX, viewW, player.x, player.y, 0f, level.soldiers, menuBlackouts)
             val menuOutBlend = ((camX + viewW * 0.5f - (level.exteriorStartX - 280f)) / 560f).coerceIn(0f, 1f)
             audio.updateDynamicMix(rawDt, 0f, 0f, 0f, menuOutBlend)
         }
@@ -366,8 +382,9 @@ class UnseenGLSurfaceView(
         renderWorld(cX, cY)
 
         // 2. Real-Time Shadow-Cast Normal-Mapped Lighting + Volumetric Haze Pass
+        val curBlackouts = computeBlackoutZones()
         renderer.renderLightsAndVolumetrics(lights, solids, cX, viewW, timeSec)
-        atmosphere.renderVolumetricAtmosphere(renderer, cX, viewW, timeSec, lights, cY, viewH)
+        atmosphere.renderVolumetricAtmosphere(renderer, cX, viewW, timeSec, lights, cY, viewH, curBlackouts)
         if (player.camoAmount > 0.02f || tracerShots.isNotEmpty() || explosions.isNotEmpty() || controlMode == ControlMode.OUTLET_WARP || controlMode == ControlMode.DEVICE_LINK || controlMode == ControlMode.ROBOT_POSSESS || level.chambers.isNotEmpty()) {
             renderer.beginVolumetricParticles()
             for (ch in level.chambers) {
@@ -383,6 +400,16 @@ class UnseenGLSurfaceView(
                 } else if (ch.releaseAnimTimer > 0f) {
                     val p = (1f - ch.releaseAnimTimer / 1.8f).coerceIn(0f, 1f)
                     renderer.drawSoftGlow(ch.x, ch.centerY() - p * 120f, 110f * (1f - p * 0.4f), 110f * (1f - p * 0.4f), spec.accentR, spec.accentG, spec.accentB, (1f - p) * 0.85f)
+                    for (mi in 0 until 6) {
+                        val ang = timeSec * 3.8f + mi * 1.047f
+                        val mx = ch.x + cos(ang) * (20f + p * 46f)
+                        val my = ch.centerY() - p * (60f + mi * 22f) + sin(ang * 1.6f) * 10f
+                        renderer.drawSoftGlow(mx, my, 18f, 18f, spec.accentR, spec.accentG, spec.accentB, (1f - p) * 0.72f)
+                    }
+                } else {
+                    // Calm liberated glow pulsing subtly inside opened containment chamber
+                    val calm = 0.55f + 0.45f * sin(timeSec * 1.6f + ch.x * 0.01f)
+                    renderer.drawSoftGlow(ch.x, ch.floorY - 34f, ch.w * 0.9f, 54f, 0.20f, 0.92f, 0.68f, 0.16f * calm)
                 }
             }
             val allyId = getForestAllySpecimenId()
@@ -397,6 +424,17 @@ class UnseenGLSurfaceView(
                 }
             }
             if (player.camoAmount > 0.02f && controlMode != ControlMode.OUTLET_WARP) player.renderCamoAura(renderer, timeSec)
+            // Subtle directional speed streaks during fast sprints, hard falls, or K9 chases!
+            val spdX = if (controlMode == ControlMode.ROBOT_POSSESS && possessedRobot != null) 0f else player.vx
+            if (controlMode == ControlMode.ALIEN && (abs(spdX) > 225f || abs(player.vy) > 390f || player.adrenalineBoost > 0.25f)) {
+                val sAlpha = max(((abs(spdX) - 210f) / 140f).coerceIn(0f, 1f), ((abs(player.vy) - 360f) / 280f).coerceIn(0f, 1f)) * 0.22f
+                val dir = if (spdX >= 0f) -1f else 1f
+                for (si in 0 until 5) {
+                    val sy = player.y - 16f - si * 18f + sin(timeSec * 19f + si * 2.1f) * 8f
+                    val sx = player.x + dir * (28f + ((timeSec * 240f + si * 43f) % 68f))
+                    renderer.drawSoftGlow(sx, sy, 68f, 3.2f, 0.72f, 0.88f, 0.96f, sAlpha)
+                }
+            }
             for (ex in explosions) {
                 val p = (ex.age / ex.maxAge).coerceIn(0f, 1f)
                 val fade = (1f - p) * (1f - p)
@@ -445,6 +483,22 @@ class UnseenGLSurfaceView(
         val ambB = 0.140f + (0.192f - 0.140f) * outBlend
 
         // 3. UI + In-World Stencils Overlay -> ACES Filmic Composite to Screen
+        val floorUvY = (1f - (level.floorY - cY) / viewH).coerceIn(0f, 1f)
+        val camoUvX = ((player.centerX() - cX) / viewW).coerceIn(0f, 1f)
+        val camoUvY = (1f - (player.centerY() - cY) / viewH).coerceIn(0f, 1f)
+        val waveProg = if (waveAge < waveDuration) (waveAge / waveDuration).coerceIn(0f, 1f) else 0f
+        val waveUvX = ((waveWorldX - cX) / viewW).coerceIn(-0.2f, 1.2f)
+        val waveUvY = (1f - (waveWorldY - cY) / viewH).coerceIn(-0.2f, 1.2f)
+        // Subtle sustained signal distortion when linked to powerful devices or overheating!
+        val linkDev = (currentLinkTarget() as? LinkTarget.Device)?.dev
+        val sustainedGlitch = when {
+            controlMode == ControlMode.DEVICE_LINK && linkDev?.overheating == true -> 0.42f
+            controlMode == ControlMode.ROBOT_POSSESS && possessedRobot?.overheating == true -> 0.55f
+            controlMode == ControlMode.DEVICE_LINK && (linkDev?.kind == DeviceKind.OBSERVATION_CONSOLE || linkDev?.kind == DeviceKind.BREAKER || linkDev?.kind == DeviceKind.DRONE) -> 0.06f
+            controlMode == ControlMode.ROBOT_POSSESS -> 0.04f
+            else -> 0f
+        }
+        val effGlitch = max(glitchSpike, sustainedGlitch).coerceIn(0f, 1f)
         drawUiOverlay(cX, cY)
         renderer.compositeToScreen(
             screenW, screenH, timeSec,
@@ -453,7 +507,23 @@ class UnseenGLSurfaceView(
             ambientR = ambR, ambientG = ambG, ambientB = ambB,
             lightning = if (outBlend > 0.05f) atmosphere.lightningLevel * outBlend else 0f,
             closeCall = closeCallFlash,
-            linkMix = linkMix
+            linkMix = linkMix,
+            floorUvY = floorUvY,
+            outBlend = outBlend,
+            blackoutMix = blackoutMix,
+            glitch = effGlitch,
+            motionBlurX = motionBlurX,
+            motionBlurY = motionBlurY,
+            camoCenterX = camoUvX,
+            camoCenterY = camoUvY,
+            camoAmount = if (controlMode == ControlMode.OUTLET_WARP) 0f else player.camoAmount,
+            waveCenterX = waveUvX,
+            waveCenterY = waveUvY,
+            waveProgress = waveProg,
+            waveStrength = waveStrength,
+            waveR = waveR,
+            waveG = waveG,
+            waveB = waveB
         )
     }
 
@@ -487,6 +557,9 @@ class UnseenGLSurfaceView(
         gameJolt.tickSession(dt)
         shakeAmt = max(0f, shakeAmt - dt * 18f)
         closeCallFlash = max(0f, closeCallFlash - dt * 2.8f)
+        glitchSpike = max(0f, glitchSpike - dt * 2.4f)
+        possessBoltTimer = max(0f, possessBoltTimer - dt)
+        if (waveAge < waveDuration) waveAge += dt
         if (toastTimer > 0f) toastTimer -= dt
         updateVisionPulses(dt)
 
@@ -674,6 +747,8 @@ class UnseenGLSurfaceView(
                     atmosphere.emitImpactSparks(to.x, to.y, count = 16)
                     audio.playSfx("electric_arc", 0.75f, 0f, 1.32f)
                     shakeAmt = max(shakeAmt, 5.5f)
+                    triggerRefractionWave(to.x, to.y, strength = 0.85f, dur = 0.58f, r = 0.30f, g = 0.94f, b = 1.0f)
+                    glitchSpike = max(glitchSpike, 0.36f)
                     controlMode = ControlMode.ALIEN
                     warpFromOutlet = null
                     warpToOutlet = null
@@ -704,6 +779,10 @@ class UnseenGLSurfaceView(
                 if (linkTargets.isNotEmpty()) {
                     linkIdx = (linkIdx + cycDir + linkTargets.size) % linkTargets.size
                     audio.playSfx("switch_throw", 0.32f, cycDir * 0.4f, 1.55f)
+                    glitchSpike = max(glitchSpike, 0.24f)
+                    currentLinkFocusPoint()?.let { (fx, fy) ->
+                        possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.28f
+                    }
                 }
                 linkCycleCooldown = 0.32f
             }
@@ -1136,7 +1215,14 @@ class UnseenGLSurfaceView(
             }
         }
 
-        atmosphere.update(dt, timeSec, camX, viewW, player.x, player.y, player.vx, level.soldiers)
+        val activeBlackouts = computeBlackoutZones()
+        val camInBlackout = if (activeBlackouts.any { (camX + viewW * 0.5f) in it }) 1f else 0f
+        blackoutMix += (camInBlackout - blackoutMix) * min(1f, dt * 3.8f)
+        val targetBlurX = if (controlMode == ControlMode.ALIEN && abs(player.vx) > 215f) (player.vx / viewW) * 0.022f else if (shakeAmt > 6f) sin(timeSec * 45f) * 0.004f else 0f
+        val targetBlurY = if (controlMode == ControlMode.ALIEN && abs(player.vy) > 360f) (-player.vy / viewH) * 0.016f else 0f
+        motionBlurX += (targetBlurX - motionBlurX) * min(1f, dt * 10f)
+        motionBlurY += (targetBlurY - motionBlurY) * min(1f, dt * 10f)
+        atmosphere.update(dt, timeSec, camX, viewW, player.x, player.y, player.vx, level.soldiers, activeBlackouts)
 
         // Dynamic Camera: centers directly on controlled device OR possessed robot OR alien!
         if (controlMode == ControlMode.DEVICE_LINK) {
@@ -1244,6 +1330,16 @@ class UnseenGLSurfaceView(
         obsFocusBiasX = 0f
         obsFocusBiasTimer = 0f
         audio.playSfx("link_enter", 0.72f)
+        currentLinkFocusPoint()?.let { (fx, fy) ->
+            triggerRefractionWave(player.centerX(), player.centerY(), strength = 0.72f, dur = 0.52f, r = 0.22f, g = 0.90f, b = 1.0f)
+            possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.42f
+        }
+        val linkDev = (currentLinkTarget() as? LinkTarget.Device)?.dev
+        glitchSpike = max(glitchSpike, when {
+            linkDev?.kind == DeviceKind.OBSERVATION_CONSOLE || linkDev?.kind == DeviceKind.BREAKER -> 0.48f
+            currentLinkTarget() is LinkTarget.Robot -> 0.45f
+            else -> 0.28f
+        })
         showToast(if (obsIdx >= 0) "CONSOLE CONNECTED" else "NEURAL LINK ACTIVE")
     }
 
@@ -1304,6 +1400,8 @@ class UnseenGLSurfaceView(
         from.flashTimer = 0.55f
         atmosphere.emitImpactSparks(from.x, from.y, count = 14)
         controlMode = ControlMode.OUTLET_WARP
+        triggerRefractionWave(from.x, from.y, strength = 0.90f, dur = 0.56f, r = 0.26f, g = 0.92f, b = 1.0f)
+        glitchSpike = max(glitchSpike, 0.38f)
         audio.playSfx("warp_zip", 0.90f)
         shakeAmt = max(shakeAmt, 4.5f)
     }
@@ -1320,6 +1418,9 @@ class UnseenGLSurfaceView(
         dev.switchId?.let { sid ->
             level.switches.firstOrNull { it.id == sid }?.let { it.activated = off }
         }
+        atmosphere.emitImpactSparks(dev.x, dev.y, count = 14)
+        glitchSpike = max(glitchSpike, if (off) 0.56f else 0.30f)
+        triggerRefractionWave(dev.x, dev.y, strength = 0.58f, dur = 0.46f, r = if (off) 1.0f else 0.30f, g = if (off) 0.36f else 0.92f, b = if (off) 0.20f else 1.0f)
         if (off) {
             progression.recordNeutralization("dev_${dev.id}", NeutralizationKind.DISABLED)
         }
@@ -1382,6 +1483,8 @@ class UnseenGLSurfaceView(
         shakeAmt = max(shakeAmt, 18f)
         hitstopTimer = 0.06f
         closeCallFlash = 0.72f
+        glitchSpike = max(glitchSpike, 0.88f)
+        triggerRefractionWave(bx, by, strength = 0.95f, dur = 0.58f, r = 1.0f, g = 0.56f, b = 0.22f)
         val blastSound = SoundEvent(bx, by, 1350f, 1.0f)
         emittedSounds += blastSound
         for (s in level.soldiers) s.hearSound(blastSound)
@@ -1496,6 +1599,7 @@ class UnseenGLSurfaceView(
                 if (!t.dev.canExplode) return
                 t.dev.overheating = true
                 t.dev.overheatTimer = 0f
+                glitchSpike = max(glitchSpike, 0.52f)
                 audio.playSfx("overheat_warn", 0.92f)
                 showToast("OVERHEATING...")
             }
@@ -1503,6 +1607,7 @@ class UnseenGLSurfaceView(
                 if (t.robot.isDead || t.robot.overheating) return
                 t.robot.overheating = true
                 t.robot.overheatTimer = 0f
+                glitchSpike = max(glitchSpike, 0.58f)
                 audio.playSfx("overheat_warn", 0.92f)
                 showToast("ROBOT OVERHEATING...")
             }
@@ -1536,6 +1641,9 @@ class UnseenGLSurfaceView(
                     t.robot.rogueExposedTimer = 0f
                     progression.recordNeutralization("volt_hijack_${t.robot.id}", NeutralizationKind.HIJACKED)
                     controlMode = ControlMode.ROBOT_POSSESS
+                    triggerRefractionWave(t.robot.x, t.robot.centerY(), strength = 0.78f, dur = 0.55f, r = 0.24f, g = 0.98f, b = 0.86f)
+                    glitchSpike = max(glitchSpike, 0.65f)
+                    possessBoltTargetX = t.robot.x; possessBoltTargetY = t.robot.centerY(); possessBoltTimer = 0.40f
                     audio.playSfx("link_enter", 0.85f, 0f, 1.18f)
                     showToast("PILOTING VOLT-MK3")
                 }
@@ -1749,6 +1857,9 @@ class UnseenGLSurfaceView(
     private fun triggerSwitch(sw: ElectricalSwitch, emittedSounds: MutableList<SoundEvent>) {
         sw.activated = !sw.activated
         shakeAmt = 4.5f
+        glitchSpike = max(glitchSpike, 0.44f)
+        atmosphere.emitImpactSparks(sw.x, sw.y - 36f, count = 16)
+        triggerRefractionWave(sw.x, sw.y - 36f, strength = 0.55f, dur = 0.48f, r = if (sw.activated) 1.0f else 0.30f, g = if (sw.activated) 0.34f else 0.92f, b = if (sw.activated) 0.18f else 1.0f)
         audio.playSfx("switch_throw", 0.9f)
         emittedSounds += SoundEvent(sw.x, sw.y, 320f, 0.75f)
         for (lid in sw.targetLightIds) level.lights.firstOrNull { it.id == lid }?.enabled = !sw.activated
@@ -1848,7 +1959,7 @@ class UnseenGLSurfaceView(
                 renderer.drawSolidRect(px - 14f, level.floorY - 22f, 28f, 22f, 0.15f, 0.18f, 0.21f)
                 px += 360f
             }
-            atmosphere.renderBackWallDetails(renderer, cX, viewW, timeSec)
+            atmosphere.renderBackWallDetails(renderer, cX, viewW, timeSec, computeBlackoutZones())
         }
 
         // 4. Solid Architectural Floors / Ceilings / Support Backing (drawn BEFORE detailed doors & shutters!)
@@ -2107,6 +2218,33 @@ class UnseenGLSurfaceView(
         for (dr in level.drones) dr.render(renderer, droneTex)
         if (controlMode != ControlMode.OUTLET_WARP) {
             player.render(renderer, alienTex, timeSec)
+        }
+
+        // 12-fx. Crawling Electrical Possession Aura, Linked Device Arcs & Transition Bolt!
+        if (controlMode == ControlMode.ROBOT_POSSESS) {
+            possessedRobot?.let { vr ->
+                val cx = vr.x
+                val cy = vr.centerY()
+                val ov = vr.overheating
+                val ar = if (ov) 1.0f else 0.34f
+                val ag = if (ov) 0.52f else 0.96f
+                val ab = if (ov) 0.18f else 1.0f
+                atmosphere.drawJaggedArc(renderer, cx - 26f, cy - 32f, cx + 28f, cy + 16f, timeSec, segments = 5, amplitude = 10f, thickness = 1.5f, r = ar, g = ag, b = ab, seed = 1.1f)
+                atmosphere.drawJaggedArc(renderer, cx + 24f, cy - 40f, cx - 22f, cy + 28f, timeSec, segments = 5, amplitude = 9f, thickness = 1.3f, r = ar, g = ag, b = ab, seed = 3.7f, alpha = 0.80f)
+                atmosphere.drawJaggedArc(renderer, cx - 18f, cy + 22f, vr.muzzleX(), vr.muzzleY(), timeSec, segments = 4, amplitude = 7f, thickness = 1.2f, r = ar, g = ag, b = ab, seed = 5.9f, alpha = 0.72f)
+            }
+        } else if (controlMode == ControlMode.DEVICE_LINK) {
+            currentLinkTarget()?.let { lt ->
+                val isOverheat = (lt as? LinkTarget.Device)?.dev?.overheating == true || (lt as? LinkTarget.Robot)?.robot?.overheating == true
+                val ar = if (isOverheat) 1.0f else 0.28f
+                val ag = if (isOverheat) 0.48f else 0.92f
+                val ab = if (isOverheat) 0.18f else 1.0f
+                atmosphere.drawJaggedArc(renderer, lt.x - 28f, lt.y - 22f, lt.x + 28f, lt.y + 18f, timeSec, segments = 5, amplitude = if (isOverheat) 13f else 8f, thickness = if (isOverheat) 1.8f else 1.3f, r = ar, g = ag, b = ab, seed = 2.3f, alpha = 0.85f)
+            }
+        }
+        if (possessBoltTimer > 0f) {
+            val f = (possessBoltTimer / 0.42f).coerceIn(0f, 1f)
+            atmosphere.drawJaggedArc(renderer, player.centerX(), player.y - 52f, possessBoltTargetX, possessBoltTargetY, timeSec, segments = 9, amplitude = 22f * f, thickness = 2.1f, r = 0.30f, g = 0.94f, b = 1.0f, seed = 7.1f, alpha = f)
         }
 
         // 12a. Hide-Behind Cover & Teaser Kennel Bars (layer = 2 in front of actors!)
@@ -3038,8 +3176,17 @@ class UnseenGLSurfaceView(
         ch.released = true
         ch.encountered = true
         ch.releaseAnimTimer = 1.8f
-        atmosphere.emitImpactSparks(ch.x, ch.centerY(), count = 24)
+        val spec = SpecimenCatalog.get(ch.specimenId)
+        atmosphere.emitImpactSparks(ch.x, ch.centerY(), count = 28)
+        triggerRefractionWave(
+            ch.x, ch.centerY(), strength = 0.82f, dur = 0.72f,
+            r = spec?.accentR ?: 0.26f, g = spec?.accentG ?: 0.94f, b = spec?.accentB ?: 0.82f
+        )
         shakeAmt = max(shakeAmt, 5.2f)
+        // Shift nearby pod illumination calmly toward liberated bioluminescent teal
+        if (ch.specimenId == "SP-001") {
+            level.lights.firstOrNull { it.id == "l_pod_intact" }?.let { it.r = 0.28f; it.g = 1.0f; it.b = 0.78f; it.intensity = 1.05f }
+        }
         audio.playSfx("unlock_chime", 0.94f)
         audio.playSfx("door_hydraulic", 0.58f, 0f, 1.32f)
         progression.rescueSpecimen(ch.specimenId)
@@ -3178,6 +3325,7 @@ class UnseenGLSurfaceView(
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
+        glitchSpike = 0f; waveAge = 99f; possessBoltTimer = 0f; blackoutMix = 0f; motionBlurX = 0f; motionBlurY = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f; chapterFade = 0f
@@ -3196,6 +3344,7 @@ class UnseenGLSurfaceView(
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
+        glitchSpike = 0f; waveAge = 99f; possessBoltTimer = 0f; blackoutMix = 0f; motionBlurX = 0f; motionBlurY = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f; chapterFade = 0f
@@ -3212,11 +3361,28 @@ class UnseenGLSurfaceView(
         obsFocusBiasX = 0f; obsFocusBiasTimer = 0f; unlockPulseAccum = 0f
         controlMode = ControlMode.ALIEN; possessedRobot = null; warpFromOutlet = null; warpToOutlet = null; explosions.clear(); linkTargets.clear(); linkMix = 0f
         pendingReplyRobotId = null; robotChatterCooldown = 0f; robotChatterTimer = 5.5f
+        glitchSpike = 0f; waveAge = 99f; possessBoltTimer = 0f; blackoutMix = 0f; motionBlurX = 0f; motionBlurY = 0f
         joyPointerId = -1; touchJoyX = 0f; touchJoyY = 0f; activeTouches.clear()
         player.resetTo(checkpointX, checkpointY)
         deathFade = 0f
         screenMode = ScreenMode.PLAYING
         audio.startStems()
+    }
+
+    private fun triggerRefractionWave(wx: Float, wy: Float, strength: Float, dur: Float, r: Float, g: Float, b: Float) {
+        waveWorldX = wx; waveWorldY = wy
+        waveAge = 0f; waveDuration = dur; waveStrength = strength
+        waveR = r; waveG = g; waveB = b
+    }
+
+    private fun computeBlackoutZones(): List<ClosedFloatingPointRange<Float>> {
+        val zones = mutableListOf<ClosedFloatingPointRange<Float>>()
+        if (level.devices.any { it.id == "dev_obs_console" && (it.poweredOff || it.exploded) }) zones += 1150f..2550f
+        if (level.devices.any { it.id == "dev_z2_relay" && (it.poweredOff || it.exploded) }) zones += 2550f..3850f
+        if (level.switches.any { it.id == "sw_blackout" && it.activated } ||
+            level.devices.any { it.id == "dev_z3_breaker" && (it.poweredOff || it.exploded) }) zones += 3850f..5250f
+        if (level.devices.any { it.id == "dev_z4_relay" && (it.poweredOff || it.exploded) }) zones += 5250f..6450f
+        return zones
     }
 
     private fun showToast(m: String) { toastMsg = m; toastTimer = 3.0f }
@@ -3434,6 +3600,10 @@ class UnseenGLSurfaceView(
                             val hitIdx = linkTargets.indices.minByOrNull { hypot(linkTargets[it].x - wx, linkTargets[it].y - wy) }
                             if (hitIdx != null && hypot(linkTargets[hitIdx].x - wx, linkTargets[hitIdx].y - wy) <= 78f) {
                                 linkIdx = hitIdx
+                                glitchSpike = max(glitchSpike, 0.22f)
+                                currentLinkFocusPoint()?.let { (fx, fy) ->
+                                    possessBoltTargetX = fx; possessBoltTargetY = fy; possessBoltTimer = 0.28f
+                                }
                                 audio.playSfx("switch_throw", 0.35f, 0f, 1.55f)
                             }
                         }
