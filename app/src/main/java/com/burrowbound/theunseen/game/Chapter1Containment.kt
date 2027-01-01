@@ -74,7 +74,7 @@ class Chapter1Containment(
         // =====================================================================
         stencils += WallStencil("AREA 1051", "CONTAINMENT BAY 01", 120f, 178f)
         stencils += WallStencil("CAUTION", "BIO-SPECIMEN BREACH", 650f, 210f, isWarning = true)
-        stencils += WallStencil("LOCKED", "LINK RELAY TO OPEN", 1015f, 286f, isWarning = true)
+        stencils += WallStencil("LOCKED", "LINK RELAY TO OPEN", 915f, 250f, isWarning = true)
 
         props += PropVisual("wall_lab_window", 420f, ceilingY + 10f, 320f, 300f, layer = -1)
         props += PropVisual("containment_pod_broken", 145f, floorY - 242f, 182f, 242f, layer = 0)
@@ -86,8 +86,8 @@ class Chapter1Containment(
 
         // Electrical Outlets in Zone 1 (warp past guards/laser OR past locked exit door!)
         outlets += ElectricalOutlet("outlet_z1_a", "OUTLET 1A", "Z1", 542f, floorY - 76f, floorY)
-        outlets += ElectricalOutlet("outlet_z1_b", "OUTLET 1B", "Z1", 1056f, floorY - 76f, floorY)
-        outlets += ElectricalOutlet("outlet_z1_c", "OUTLET 1C", "Z1", 1152f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z1_b", "OUTLET 1B", "Z1", 1052f, floorY - 76f, floorY)
+        outlets += ElectricalOutlet("outlet_z1_c", "OUTLET 1C", "Z1", 1162f, floorY - 76f, floorY)
 
         // Controllable relay beacon in Zone 1 (LURE enemies, OVERHEAT/EXPLODE, or SHUT DOWN laser/light!)
         devices += ControllableDevice(
@@ -103,7 +103,7 @@ class Chapter1Containment(
         soldiers += SoldierAI("soldier_z1_2", 930f, 930f, 930f, floorY, -1f, soldierMeta, isStationary = true)
 
         // First patrolling Volt Robot (electrocutes & possessable right in Zone 1!)
-        voltRobots += VoltRobotAI("volt_z1_1", 730f, 888f, 825f, floorY, -1f, voltMeta)
+        voltRobots += VoltRobotAI("volt_z1_1", 755f, 892f, 825f, floorY, 1f, voltMeta)
 
         // Fair cycling Laser Gate 1 (can also be shut down via RELAY 01!)
         lasers += LaserBeam("las_1a", 968f, ceilingY + 6f, 968f, floorY, cyclePeriodSec = 4.2f, onDurationSec = 1.6f, phaseOffsetSec = 0.0f)
@@ -112,11 +112,11 @@ class Chapter1Containment(
         staticSolids += Rect2D(1004f, ceilingY, 34f, floorY - ceilingY - 52f, blocksLight = true)
 
         // Locked Zone 1 Exit Bulkhead Door (must unlock via LOCK 01 or warp via Outlet 1A/1B -> 1C!)
-        doors += SecurityDoor("door_z1_exit", 1100f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
-        staticSolids += Rect2D(1094f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
+        doors += SecurityDoor("door_z1_exit", 1106f, floorY - 156f, 34f, 156f, isOpen = false, openProgress = 0f, locked = true)
+        staticSolids += Rect2D(1100f, ceilingY, 46f, floorY - 156f - ceilingY, blocksLight = true)
         devices += ControllableDevice(
             id = "dev_z1_door_lock", label = "LOCK 01", kind = DeviceKind.DOOR_LOCK,
-            x = 1072f, y = floorY - 122f,
+            x = 1084f, y = floorY - 144f,
             targetDoorIds = listOf("door_z1_exit"),
             mountedProp = true
         )

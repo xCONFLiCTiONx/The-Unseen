@@ -123,7 +123,7 @@ class VoltRobotAI(
         if (isDead || isPossessed || rebootTimer > 0f || rogue.id == id || rogue.isDead) return false
         if (rogue.rogueExposedTimer <= 0f) return false
         val eyeX = x + facing * 14f
-        val eyeY = y - 108f
+        val eyeY = y - 92f
         val dx = rogue.centerX() - eyeX
         val dy = rogue.centerY() - eyeY
         val dist = hypot(dx, dy)
@@ -221,7 +221,7 @@ class VoltRobotAI(
         headlamp.enabled = true
         headlamp.canDetectPlayer = true
         val eyeX = x + facing * 14f
-        val eyeY = y - 108f
+        val eyeY = y - 92f
         val dx = player.centerX() - eyeX
         val dy = player.centerY() - eyeY
         val dist = hypot(dx, dy)
@@ -382,8 +382,8 @@ class VoltRobotAI(
             else -> sin(animTime * 3.4f) * 0.04f
         }
         flashSweepAngle += (baseAngle + sweep - flashSweepAngle) * min(1f, dt * 8f + 0.16f)
-        headlamp.x = x + facing * 28f
-        headlamp.y = y - 108f
+        headlamp.x = x + facing * 18f
+        headlamp.y = y - 92f
         headlamp.angleRad = flashSweepAngle
     }
 

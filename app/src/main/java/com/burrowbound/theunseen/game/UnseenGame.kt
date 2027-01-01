@@ -1512,6 +1512,11 @@ class UnseenGLSurfaceView(
         val outletTex = tm.getPair("electrical_outlet")
         for (o in level.outlets) {
             if (o.x < cX - 80f || o.x > cX + viewW + 80f) continue
+            if (o.x >= level.exteriorStartX) {
+                // Ground exterior outlets on a steel conduit stanchion down to the tarmac
+                renderer.drawSolidRect(o.x - 5f, o.y + 18f, 10f, max(0f, o.floorY - (o.y + 18f)), 0.14f, 0.17f, 0.20f)
+                renderer.drawSolidRect(o.x - 3f, o.y + 18f, 2f, max(0f, o.floorY - (o.y + 18f)), 0.34f, 0.40f, 0.46f)
+            }
             renderer.drawSprite(outletTex, o.x - 28f, o.y - 28f, 56f, 56f)
             val near = o.isNear(player.x, player.y)
             val pulse = 0.55f + 0.45f * sin(timeSec * (if (near || o.flashTimer > 0f) 10f else 3.2f) + o.x * 0.02f)
@@ -1522,6 +1527,11 @@ class UnseenGLSurfaceView(
         for (dev in level.devices) {
             if (!dev.mountedProp) continue
             if (dev.x < cX - 80f || dev.x > cX + viewW + 80f) continue
+            if (dev.x >= level.exteriorStartX) {
+                // Ground exterior relay control boxes on a steel stanchion pole
+                renderer.drawSolidRect(dev.x - 5f, dev.y + 18f, 10f, max(0f, level.floorY - (dev.y + 18f)), 0.14f, 0.17f, 0.20f)
+                renderer.drawSolidRect(dev.x - 3f, dev.y + 18f, 2f, max(0f, level.floorY - (dev.y + 18f)), 0.34f, 0.40f, 0.46f)
+            }
             val jx = if (dev.overheating) sin(timeSec * 68f) * 2.8f else 0f
             val tr = when { dev.exploded -> 0.26f; dev.overheating -> 1.38f; dev.poweredOff -> 0.62f; else -> 1.0f }
             val tg = when { dev.exploded -> 0.24f; dev.overheating -> 0.62f; dev.poweredOff -> 0.66f; else -> 1.0f }
