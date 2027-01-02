@@ -3,8 +3,24 @@ param(
     [switch]$Install,
     [switch]$Launch,
     [switch]$Run,
-    [string]$Device = ""
+    [string]$Device = "",
+    [switch]$Help
 )
+
+if ($Help) {
+    Write-Host @'
+Usage: .\.build.ps1 [options]
+  Build/deploy script for The-Unseen
+
+  -Debug                           Build Debug instead of Release
+  -Install                         Install after building
+  -Launch                          Launch after install
+  -Run                             Install/launch after build
+  -Device <string>                 Target ADB device serial
+  -Help                            Show this help
+'@
+    return
+}
 
 Clear-Host
 $ErrorActionPreference = "Stop"

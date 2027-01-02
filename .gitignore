@@ -51,3 +51,6 @@ __pycache__/
 
 # Cloudflare Wrangler local cache
 .wrangler/
+
+# Release packaging output
+dist/
